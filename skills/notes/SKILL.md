@@ -1,6 +1,6 @@
 ---
 name: notes
-description: Write and check Markdown notes for a repository that uses the `notes` tool, which renders a folder of Markdown as a local site with a notes tree, search, Mermaid diagrams, and pages for linked source files. Use when asked to write, edit, or organise notes or docs in such a repository, to link a note to code, to add a diagram or a table to a note, or to find out why a note renders wrong or a link is reported as broken.
+description: Write and check Markdown notes for a repository that uses the `notes` tool, which renders a folder of Markdown as a local site with a notes tree, search, code traces, Mermaid diagrams, and pages for linked source files. Use when asked to write, edit, or organise notes or docs in such a repository, to trace a call across files, to link a note to code, to add a diagram or a table to a note, or to find out why a note renders wrong or a link is reported as broken.
 ---
 
 # Writing notes for the `notes` tool
@@ -85,6 +85,40 @@ Use a fenced block with the language, such as `ruby` or `sh`. The block gets hig
 
 Use backticks for names of classes, methods, files, columns, and statuses in the text.
 
+## Code traces
+
+Use a trace when the reader needs to follow a call through several files and see the code that explains each step. For a single method that the reader just needs to find, link to the source.
+
+Read the files first and follow the calls in execution order. Give each stop its own fence with the language followed by `trace`. A return to the same file can have another fence.
+
+````markdown
+```ruby trace
+# app/services/payments/capture.rb
+module Payments
+  class Capture
+    def self.call(payment)
+      result = payment.capture!
+      payment.order.pay! if result.success?
+```
+
+The webhook may have paid the order already, so `pay!` checks its status.
+
+```ruby trace
+# [app/models/order.rb](../app/models/order.rb#L12-L16)
+class Order
+  ...
+  def pay!
+    raise ArgumentError, 'order is not pending' unless status == 'pending'
+
+    @status = 'paid'
+```
+````
+
+- Start the fence with a `# path` line, even in a language that uses another comment marker. Use the repository path for the label. To link the file, write `# [path](target)`. The target can be an HTTP or HTTPS URL or a path relative to the note. Check the original line numbers before adding a range.
+- Keep the module or class, the method, the call, and just enough context to explain why the call happens. Preserve the real names, indentation and conditions. Put `...` on a line for skipped code. Omit closing `end` lines. Leave out trees, arrows and tables.
+- Put at most one short Markdown paragraph **between** fences, only where the code leaves a question. A heading or another kind of block ends the trace. Use a heading to separate two flows.
+- The site lists the files in call order. Each file folds independently. Line numbers count the lines shown in that excerpt, starting at 1. Use the source link for original line numbers.
+
 ## Diagrams
 
 A `mermaid` code fence becomes a diagram in a frame with zoom and full screen. Give every diagram a title. The frame shows it in its header, and a click on it folds the diagram. A button in the frame copies the Mermaid source in its code fence.
@@ -144,6 +178,7 @@ This job is not safe to run twice.
 | The build reports a link to a missing note | Check the relative path from the note that holds the link, and keep the `.md` extension |
 | The build reports a missing heading | The heading was renamed. Update the part after `#` |
 | The build reports a missing source line | The file got shorter or moved. Open it and correct the path or the lines |
+| A trace looks like ordinary code | Put `trace` after the language on each opening fence. Put `# path` on the very next line, then the code |
 | A note is not in the tree | Its name or a folder above it starts with `_` or `.`, or it is outside the notes folder |
 | A note fails with a frontmatter error | Fix the YAML. Quote a value that has a colon |
 | A diagram shows an error instead of a picture | The Mermaid source is wrong. Check it against the Mermaid syntax for that kind of diagram |

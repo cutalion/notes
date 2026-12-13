@@ -708,7 +708,7 @@ h1#_top {
 
 /* Code, diagrams, callouts, tables, and quotes stand four steps away from the text. */
 .sl-markdown-content
-  :is(.notes-code, .mermaid-block, .mermaid, .starlight-aside, table, blockquote, details):not(:where(.not-content *)) {
+  :is(.notes-code, .notes-trace, .mermaid-block, .mermaid, .starlight-aside, table, blockquote, details):not(:where(.not-content *)) {
   margin-block: var(--notes-space-4);
 }
 

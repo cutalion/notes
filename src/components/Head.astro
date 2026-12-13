@@ -233,26 +233,26 @@ import Default from '@astrojs/starlight/components/Head.astro';
     }
   }
 
-  // Folded diagrams persist for their note, as folded sections do. A diagram is known by its
-  // source, so it stays folded when the note around it changes, and opens when it changes itself.
   const foldedDiagramsKey = `notes:foldedDiagrams:${location.pathname}`;
-  function foldedDiagrams() {
+  function foldedBlocks(storageKey: string) {
     try {
-      return new Set<string>(JSON.parse(localStorage.getItem(foldedDiagramsKey) ?? '[]'));
+      return new Set<string>(JSON.parse(localStorage.getItem(storageKey) ?? '[]'));
     } catch {
       return new Set<string>();
     }
   }
 
-  function rememberDiagramFold(key: string, folded: boolean) {
-    const all = foldedDiagrams();
+  function rememberBlockFold(storageKey: string, key: string, folded: boolean) {
+    const all = foldedBlocks(storageKey);
+    if (all.has(key) === folded) return;
     if (folded) all.add(key);
     else all.delete(key);
-    if (all.size) localStorage.setItem(foldedDiagramsKey, JSON.stringify([...all]));
-    else localStorage.removeItem(foldedDiagramsKey);
+    if (all.size) localStorage.setItem(storageKey, JSON.stringify([...all]));
+    else localStorage.removeItem(storageKey);
   }
 
-  function diagramKey(source: string) {
+  // A changed diagram or excerpt opens again, even when the reader folded the old version.
+  function blockKey(source: string) {
     let hash = 5381;
     for (let index = 0; index < source.length; index += 1) hash = ((hash * 33) ^ source.charCodeAt(index)) >>> 0;
     return hash.toString(36);
@@ -281,7 +281,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
     foldButton.append(caption);
     // The source as the author wrote it, with the title that the build took out of it.
     const source = diagram.dataset.notesSource ?? diagram.dataset.diagram ?? '';
-    const key = diagramKey(source);
+    const key = blockKey(source);
     const viewport = document.createElement('div');
     viewport.className = 'mermaid-viewport';
     const pane = document.createElement('div');
@@ -440,9 +440,9 @@ import Default from '@astrojs/starlight/components/Head.astro';
     foldButton.addEventListener('click', () => {
       const folded = !block.hasAttribute('data-notes-collapsed');
       setFolded(folded);
-      rememberDiagramFold(key, folded);
+      rememberBlockFold(foldedDiagramsKey, key, folded);
     });
-    setFolded(foldedDiagrams().has(key));
+    setFolded(foldedBlocks(foldedDiagramsKey).has(key));
     block.addEventListener('fullscreenchange', fit);
     window.addEventListener('resize', () => {
       if (!viewport.classList.contains('is-zoomed')) fit();
@@ -557,6 +557,28 @@ import Default from '@astrojs/starlight/components/Head.astro';
     window.addEventListener('resize', measure);
   }
 
+  // Clicking a link to the current fragment sends no hashchange, but the target may have
+  // been folded again since the last click.
+  function onFragment(reveal: (anchor: HTMLElement) => void) {
+    const visit = (hash: string) => {
+      if (hash.length < 2) return;
+      let id: string;
+      try {
+        id = decodeURIComponent(hash.slice(1));
+      } catch {
+        return;
+      }
+      const anchor = document.getElementById(id);
+      if (anchor) reveal(anchor);
+    };
+    visit(location.hash);
+    window.addEventListener('hashchange', () => visit(location.hash));
+    document.addEventListener('click', (event) => {
+      const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#"]');
+      if (link) visit(link.hash);
+    });
+  }
+
   // Every heading gets a mark that folds its section: all that stands below the heading, up to
   // the next heading of the same or a higher level. The note is a flat list of blocks, so a block
   // is hidden when any heading above it in the outline is folded.
@@ -600,13 +622,8 @@ import Default from '@astrojs/starlight/components/Head.astro';
     };
 
     // A link to a place inside a folded section opens every section around that place.
-    const reveal = (hash: string) => {
-      let target: Element | null = null;
-      try {
-        target = hash.length > 1 ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
-      } catch {
-        return;
-      }
+    const reveal = (anchor: HTMLElement) => {
+      let target: Element | null = anchor;
       while (target && target.parentElement !== content) target = target.parentElement;
       if (!target) return;
       let limit = wrappers.includes(target as HTMLElement) ? level(target) : 7;
@@ -618,7 +635,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
       }
       if (!opened) return;
       draw();
-      document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView();
+      anchor.scrollIntoView();
     };
 
     for (const wrapper of wrappers) {
@@ -645,11 +662,77 @@ import Default from '@astrojs/starlight/components/Head.astro';
     }
 
     draw();
-    reveal(location.hash);
-    window.addEventListener('hashchange', () => reveal(location.hash));
-    document.addEventListener('click', (event) => {
-      const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#"]');
-      if (link) reveal(link.hash);
+    onFragment(reveal);
+  }
+
+  // Scrolling a link into view with scrollIntoView would also move the page, pulling
+  // the reader away from the code. Only the list should move.
+  function keepFileInView(list: HTMLElement, link: HTMLElement) {
+    const box = list.getBoundingClientRect();
+    const item = link.getBoundingClientRect();
+    if (item.left < box.left || item.right > box.right) {
+      list.scrollLeft += item.left - box.left - (box.width - item.width) / 2;
+    }
+    if (item.top < box.top || item.bottom > box.bottom) {
+      list.scrollTop += item.top - box.top - (box.height - item.height) / 2;
+    }
+  }
+
+  function installCodeTraces() {
+    const traces = document.querySelectorAll<HTMLElement>('.notes-trace');
+    if (!traces.length) return;
+    const storageKey = `notes:foldedTraceFiles:${location.pathname}`;
+    const folded = foldedBlocks(storageKey);
+    const jumps = new Map<HTMLElement, () => void>();
+    for (const trace of traces) {
+      const list = trace.querySelector<HTMLOListElement>('.trace-files ol');
+      if (!list) continue;
+      const links = list.querySelectorAll('a');
+      const files = [...trace.querySelectorAll<HTMLDetailsElement>('.trace-file details')];
+      let current: HTMLAnchorElement | undefined;
+      const select = (file: HTMLDetailsElement) => {
+        const link = links[files.indexOf(file)];
+        if (!link || current === link) return;
+        current?.removeAttribute('aria-current');
+        current = link;
+        current.setAttribute('aria-current', 'location');
+        keepFileInView(list, current);
+      };
+      for (const file of files) {
+        const summary = file.querySelector('summary')!;
+        // The same file can occur twice in one trace, with a different fold at each call.
+        const key = `${summary.id}:${blockKey(file.textContent ?? '')}`;
+        file.open = !folded.has(key);
+        file.addEventListener('toggle', () => rememberBlockFold(storageKey, key, !file.open));
+        file.addEventListener('focusin', () => select(file));
+        jumps.set(summary, () => {
+          file.open = true;
+          select(file);
+        });
+      }
+      const first = files[0];
+      if (!first) continue;
+      select(first);
+
+      // Follow the file under the fixed header at the same height a jump lands.
+      // A narrow column puts the file list here too, even on a wide screen.
+      let observer: IntersectionObserver | undefined;
+      const follow = () => {
+        observer?.disconnect();
+        const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)
+          + parseFloat(getComputedStyle(first.querySelector('summary')!).scrollMarginTop);
+        observer = new IntersectionObserver((entries) => {
+          const visible = entries.find((entry) => entry.isIntersecting);
+          if (visible?.target instanceof HTMLDetailsElement) select(visible.target);
+        }, { rootMargin: `-${top}px 0px ${top + 1 - window.innerHeight}px` });
+        for (const file of files) observer.observe(file);
+        if (current) keepFileInView(list, current);
+      };
+      new ResizeObserver(follow).observe(list);
+      window.addEventListener('resize', follow);
+    }
+    onFragment((anchor) => {
+      jumps.get(anchor)?.();
     });
   }
 
@@ -676,6 +759,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
     installCodeCopy();
     installWideTables();
     installSectionFolding();
+    installCodeTraces();
     installMermaidTools();
     installDiagrams();
     requestAnimationFrame(installSidebarResizers);

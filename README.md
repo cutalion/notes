@@ -1,6 +1,6 @@
 # notes
 
-`notes` renders a folder of Markdown files as a local site with a sidebar, full-text search, Mermaid diagrams, code highlighting, and pages for the source files your notes link to. You run it from the root of a repository. It needs no setup there and writes everything it builds to one hidden folder.
+`notes` renders a folder of Markdown files as a local site with a sidebar, full-text search, Mermaid diagrams, highlighted code, [code traces](#trace-a-call-across-files), and pages for the source files your notes link to. You run it from the root of a repository. It needs no setup there and writes everything it builds to one hidden folder.
 
 ![A note with the notes tree on the left and the page contents on the right](.github/screenshots/reading.png)
 
@@ -89,9 +89,50 @@ Link a text file of the repository by its relative path, with `#L12` for a line 
 
 Link an image or another binary file the same way. The site serves a repository file only when a note links it.
 
+## Trace a call across files
+
+This [example note](tests/fixture/docs/guide/order-lifecycle.md#capture) follows a payment from the capture job through the payment service to the order model. Choose a file on the left to jump to it, or click its header to fold it. On narrow screens the file list moves above the code.
+
+![A code trace with three files in call order beside their numbered Ruby excerpts](.github/screenshots/trace.png)
+
+Add `trace` after the language of each code fence. Put the files in call order and start each excerpt with `# path`. Keep the class, method, and call, use `...` for skipped lines, and leave out closing `end` lines. You can put one short Markdown paragraph between consecutive excerpts. A heading or another kind of block ends the trace.
+
+````markdown
+```ruby trace
+# app/jobs/capture_job.rb
+class CaptureJob
+  def perform(payment)
+    return if payment.captured?
+    Payments::Capture.call(payment)
+```
+
+```ruby trace
+# [app/services/payments/capture.rb](../../app/services/payments/capture.rb#L3-L6)
+module Payments
+  class Capture
+    def self.call(payment)
+      result = payment.capture!
+      payment.order.pay! if result.success?
+```
+
+The webhook can reach `Order#pay!` first. The order rejects a second call.
+
+```ruby trace
+# [app/models/order.rb](../../app/models/order.rb#L12-L16)
+class Order
+  ...
+  def pay!
+    raise ArgumentError, 'order is not pending' unless status == 'pending'
+
+    @status = 'paid'
+```
+````
+
+A plain path is a label. Use `# [path](target)` to add a link to a file relative to the note or to a web address. The numbers beside the code count lines in the excerpt. A source link such as `#L12-L16` takes you to the original lines.
+
 ## Notes and agents
 
-`skills/notes/SKILL.md` teaches a coding agent to write notes for this tool: where a note goes, how to link code, how to title a diagram, and how to check the result with `notes build --strict`. Copy the `skills/notes` folder into the skills folder of your agent, for example `.claude/skills/notes` in your repository. In a project that has `notes` installed, the file is in `node_modules/notes/skills/notes`.
+`skills/notes/SKILL.md` teaches a coding agent where to put a note, how to link code and trace calls, how to title a diagram, and how to check the result with `notes build --strict`. Copy the `skills/notes` folder into the skills folder of your agent, for example `.claude/skills/notes` in your repository. In a project that has `notes` installed, the file is in `node_modules/notes/skills/notes`.
 
 ## What it writes
 

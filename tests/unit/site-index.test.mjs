@@ -53,6 +53,32 @@ test('updates one note without rescanning the others', (t) => {
   assert.equal(resolveSiteFile(index, '/topic/new.md', roots), undefined);
 });
 
+test('only explicit links in trace headers make source files available', (t) => {
+  const { roots, write } = repoFixture(t);
+  const index = buildSiteIndex(roots);
+  const file = write('team/docs/topic/trace.md', `\`\`\`ruby trace
+# [app/order.rb](../../../app/order.rb#L2-L3)
+# [A comment](../../../unlinked.rb)
+call
+\`\`\`
+
+\`\`\`ruby trace
+# app/billing.rb
+capture
+\`\`\`
+
+\`\`\`ruby
+# [example.rb](../../../example.rb)
+example
+\`\`\`
+`);
+  updateNote(index, file, roots);
+  assert.deepEqual(index.notes['topic/trace.md'], { attachments: [], sources: ['app/order.rb'] });
+
+  fs.writeFileSync(file, '\`\`\`ruby trace\n# [outside.rb](../../../../outside.rb)\ncall\n\`\`\`');
+  assert.throws(() => updateNote(index, file, roots), /path traversal leaves the repository/);
+});
+
 test('does not serve a linked attachment that is missing on disk', (t) => {
   const { roots } = repoFixture(t);
   const index = buildSiteIndex(roots);

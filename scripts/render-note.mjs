@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import remarkBreaks from 'remark-breaks';
 import { visit } from 'unist-util-visit';
 
+import { remarkCodeTraces } from './code-trace.mjs';
 import { parseFrontmatter } from './content.mjs';
 import { hashFiles, writeFileAtomically } from './files.mjs';
 import { codeCopyButton, createCodeHighlighter } from './highlight.mjs';
@@ -16,6 +17,7 @@ import { remarkLocalLinks } from './links.mjs';
 import { configFile, dependencyRoot, notesRoot, options, outRoot, packageRoot, siteRoot } from './paths.mjs';
 
 const rendererFiles = [
+  'scripts/code-trace.mjs',
   'scripts/content.mjs',
   'scripts/files.mjs',
   'scripts/highlight.mjs',
@@ -147,6 +149,7 @@ export async function createNoteRenderer({ root = notesRoot, cacheRoot = path.jo
     syntaxHighlight: false,
     remarkPlugins: [
       remarkBreaks,
+      remarkCodeTraces,
       remarkLocalLinks,
       ...options.remarkPlugins,
       remarkIconLists,

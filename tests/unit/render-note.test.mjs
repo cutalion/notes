@@ -77,6 +77,94 @@ test('a diagram whose title left its source carries the whole source for the cop
   assert.match(html, /<pre class="mermaid" data-notes-title="Order steps" data-notes-source="---\ntitle: Order steps\n---\nflowchart LR\n  A --> B">flowchart LR\n  A --> B<\/pre>/);
 });
 
+test('a trace keeps calls, repeated paths and a short Markdown explanation in reading order', async (t) => {
+  const root = temporaryDirectory(t, 'notes-root-');
+  const file = path.join(root, 'trace.md');
+  fs.writeFileSync(file, `# A request
+
+Before.
+
+\`\`\`ruby trace
+# app/request.rb
+class Request
+  ...
+  def send
+    fetch
+\`\`\`
+
+The **client** retries \`fetch\` [once](https://example.org/retries).
+
+\`\`\`js trace
+# [lib/client.js](https://example.org/client.js#L5)
+fetch(request)
+\`\`\`
+
+\`\`\`ruby trace
+# app/request.rb
+receive
+\`\`\`
+
+After.
+
+## Another request
+
+\`\`\`ruby trace
+# app/request.rb
+again
+\`\`\`
+`);
+  const renderer = await createNoteRenderer({ root, cacheRoot: temporaryDirectory(t, 'notes-cache-') });
+  const { html, headings } = await renderer.render(file);
+  assert.deepEqual(headings.map(({ slug }) => slug), ['another-request']);
+  assert.equal(html.match(/class="notes-trace"/g).length, 2);
+  const ids = ['trace-1.1', 'trace-1.2', 'trace-1.3', 'trace-2.1'];
+  assert.deepEqual([...html.matchAll(/href="#(trace-[^"]+)"/g)].map((match) => match[1]), ids);
+  assert.deepEqual([...html.matchAll(/<summary id="([^"]+)"/g)].map((match) => match[1]), ids);
+  assert.match(html, /<p>Before\.<\/p>\s*<div class="notes-trace">/);
+  assert.match(html, /<\/div>\s*<p>After\.<\/p>/);
+  assert.match(html, /<p>The <strong>client<\/strong> retries <code[^>]*>fetch<\/code> <a href="https:\/\/example.org\/retries">once<\/a>\.<\/p>/);
+  assert.match(html, /href="https:\/\/example.org\/client.js#L5"/);
+  assert.equal(html.match(/class="trace-source"/g).length, 1);
+  assert.equal(html.match(/class="notes-code-copy"/g).length, 4);
+  assert.doesNotMatch(html, /# app\/request.rb/);
+});
+
+test('only a marked fence with a path and code becomes a trace, and the path is plain text', async (t) => {
+  const root = temporaryDirectory(t, 'notes-root-');
+  const file = path.join(root, 'trace.md');
+  fs.writeFileSync(file, `\`\`\`ruby
+# [ordinary.rb](https://example.org/ordinary)
+call
+\`\`\`
+
+\`\`\`ruby trace
+no_header
+\`\`\`
+
+\`\`\`ruby trace
+# empty.rb
+\`\`\`
+
+\`\`\`text trace
+# <img src=x>.txt
+<script>call()</script>
+\`\`\`
+
+\`\`\`ruby trace
+# [example.rb](javascript:alert(1))
+call
+\`\`\`
+`.replaceAll('\n', '\r\n'));
+  const renderer = await createNoteRenderer({ root, cacheRoot: temporaryDirectory(t, 'notes-cache-') });
+  const { html } = await renderer.render(file);
+  assert.equal(html.match(/<details open>/g).length, 2);
+  assert.equal(html.match(/class="notes-code"/g).length, 5);
+  assert.match(html, /# \[ordinary.rb\]/);
+  assert.match(html, /# empty.rb/);
+  assert.match(html, /<span>&#x3C;img src=x>.txt/);
+  assert.doesNotMatch(html, /<script>|<span><img |class="trace-source"|href="javascript:/);
+});
+
 test('reuses the cached render until the note changes', async (t) => {
   const root = temporaryDirectory(t, 'notes-root-');
   const cacheRoot = temporaryDirectory(t, 'notes-cache-');

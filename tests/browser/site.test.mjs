@@ -674,6 +674,107 @@ test('a diagram folds to its header, the choice persists, and its source is copi
   await context.close();
 });
 
+test('a trace jumps to a folded file, remembers other folds and links to the original lines', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const route = `${baseUrl}/guide/order-lifecycle/`;
+  const trace = page.locator('.notes-trace');
+  const files = trace.locator('details');
+  const links = trace.locator('nav a');
+  const capture = files.nth(1);
+  const summary = capture.locator('summary');
+  const jump = links.nth(1);
+  const settled = () => page.waitForFunction(() =>
+    document.querySelectorAll('.mermaid-block').length === document.querySelectorAll('pre.mermaid').length);
+  await page.goto(route);
+  await settled();
+  assert.deepEqual(await files.locator('summary').allTextContents(), [
+    'app/jobs/capture_job.rb', 'app/services/payments/capture.rb', 'app/models/order.rb',
+  ]);
+  assert.equal(await trace.locator('details[open]').count(), 3);
+  assert.equal(await links.first().getAttribute('aria-current'), 'location');
+  assert.equal(await trace.locator('.trace-source').count(), 2);
+  assert.equal((await page.request.get(`${baseUrl}/source/app/jobs/capture_job.rb/`)).status(), 404);
+  assert.equal(await trace.locator('p code').textContent(), 'Order#pay!');
+
+  await files.first().locator('summary').click();
+  await summary.press('Enter');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem(`notes:foldedTraceFiles:${location.pathname}`) || '[]').length === 2);
+  assert.equal(await trace.locator('pre:visible').count(), 1);
+  assert.equal(await trace.locator('p').isVisible(), true);
+  await page.reload();
+  await settled();
+  assert.equal(await trace.locator('pre:visible').count(), 1);
+
+  const fragment = await jump.getAttribute('href');
+  await jump.press('Enter');
+  await page.waitForURL(route + fragment);
+  await capture.locator('pre').waitFor();
+  assert.equal(await jump.getAttribute('aria-current'), 'location');
+  assert.equal(await files.first().locator('pre').isVisible(), false);
+  assert.equal(await summary.evaluate((element) => element === document.activeElement), true);
+
+  // Following the same fragment twice must also open the file.
+  await summary.click();
+  await jump.click();
+  assert.equal(await capture.locator('pre').isVisible(), true);
+
+  // A bookmarked file opens both its own disclosure and the section around it.
+  await summary.click();
+  await page.locator('.sl-heading-wrapper:has(#capture) .notes-fold').click();
+  assert.equal(await trace.isVisible(), false);
+  await page.reload();
+  await settled();
+  await capture.locator('pre').waitFor();
+  assert.equal(await files.first().locator('pre').isVisible(), false);
+  await trace.getByRole('link', { name: 'Open app/services/payments/capture.rb' }).click();
+  await page.waitForURL(`${baseUrl}/source/app/services/payments/capture.rb/#L3-L6`);
+  assert.deepEqual(await page.locator('.line.is-range').evaluateAll((lines) => lines.map((line) => line.id)), ['L3', 'L4', 'L5', 'L6']);
+  await page.close();
+});
+
+test('a trace numbers and copies each excerpt and keeps long lines inside the column on a phone', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { window.__copiedExcerpt = text; } },
+    });
+  });
+  await page.goto(`${baseUrl}/guide/order-lifecycle/`);
+  await page.waitForFunction(() => document.querySelectorAll('.mermaid-block').length === document.querySelectorAll('pre.mermaid').length);
+  const trace = page.locator('.notes-trace');
+  const nav = trace.locator('nav');
+  const code = trace.locator('pre').last();
+  const menu = await nav.boundingBox();
+  assert.ok(menu.x + menu.width <= (await code.boundingBox()).x + 1);
+  assert.equal(await code.locator('.line').count(), 6);
+  assert.equal(await code.locator('.line').first().evaluate((line) => getComputedStyle(line, '::before').content), 'counter(line)');
+  await trace.locator('.notes-code-copy').last().click();
+  await page.waitForFunction(() => window.__copiedExcerpt);
+  assert.equal(await page.evaluate(() => window.__copiedExcerpt),
+    "class Order\n  ...\n  def pay!\n    raise ArgumentError, 'order is not pending' unless status == 'pending'\n\n    @status = 'paid'");
+
+  const keyword = code.locator('.line span').first();
+  const dark = await keyword.evaluate((token) => getComputedStyle(token).color);
+  await page.locator('starlight-theme-select select').first().selectOption('light');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  assert.notEqual(await keyword.evaluate((token) => getComputedStyle(token).color), dark);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await nav.locator('a').last().click();
+  const phoneMenu = await nav.boundingBox();
+  const target = await trace.locator('summary').last().boundingBox();
+  assert.ok(phoneMenu.y + phoneMenu.height <= target.y && target.y < 800);
+  assert.equal(await code.evaluate((pre) => pre.scrollWidth > pre.clientWidth && getComputedStyle(pre).overflowX === 'auto'), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+
+  // Moving back through the code brings the corresponding file back into the narrow list.
+  await trace.locator('summary').first().evaluate((element) => element.scrollIntoView());
+  await nav.locator('li:first-child a[aria-current]').waitFor();
+  const row = await nav.locator('a').first().boundingBox();
+  assert.ok(row.x >= phoneMenu.x && row.x + row.width <= phoneMenu.x + phoneMenu.width);
+  await page.close();
+});
+
 test('note actions copy raw Markdown and the project-relative file path', async () => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(() => {

@@ -142,7 +142,36 @@ The worker sends the amount and the card token and stores the authorization id o
 
 ### Capture
 
-The capture is triggered by the warehouse, and it is the moment the order becomes `paid`. The method that changes the status is short, and it refuses to run twice: see [`pay!`](../../app/models/order.rb#L13) in the model.
+After picking, a worker asks the provider to capture the payment.
+
+```ruby trace
+# app/jobs/capture_job.rb
+class CaptureJob
+  def perform(payment)
+    return if payment.captured?
+    Payments::Capture.call(payment)
+```
+
+```ruby trace
+# [app/services/payments/capture.rb](../../app/services/payments/capture.rb#L3-L6)
+module Payments
+  class Capture
+    def self.call(payment)
+      result = payment.capture!
+      payment.order.pay! if result.success?
+```
+
+The webhook can reach `Order#pay!` first. The order rejects a second call.
+
+```ruby trace
+# [app/models/order.rb](../../app/models/order.rb#L12-L16)
+class Order
+  ...
+  def pay!
+    raise ArgumentError, 'order is not pending' unless status == 'pending'
+
+    @status = 'paid'
+```
 
 The full exchange involves more parties than the authorization does, because the provider reports the result twice: once in the answer to the request, and once more in a webhook that may arrive before or after that answer.
 

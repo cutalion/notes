@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { visit } from 'unist-util-visit';
 
+import { traceFile } from './code-trace.mjs';
 import { routeFromRelative } from './content.mjs';
 import { notesRoot, repoRoot } from './paths.mjs';
 
@@ -90,8 +91,9 @@ export function resolveLocalLink({ noteFile, url, roots = { notesRoot, repoRoot 
 export function linksInMarkdown(note) {
   const tree = fromMarkdown(note.body);
   const links = [];
-  visit(tree, ['link', 'image'], (node) => {
-    links.push({ url: node.url, image: node.type === 'image' });
+  visit(tree, ['link', 'image', 'code'], (node) => {
+    const url = node.type === 'code' ? traceFile(node)?.url : node.url;
+    if (url) links.push({ url, image: node.type === 'image' });
   });
   return links;
 }
