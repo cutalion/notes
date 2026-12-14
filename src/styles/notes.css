@@ -486,7 +486,7 @@ starlight-theme-select .caret {
   content: '';
 }
 
-body.notes-sidebar-resizing .notes-sidebar-resizer::after {
+.notes-sidebar-resizer:active::after {
   background: var(--sl-color-gray-4);
 }
 

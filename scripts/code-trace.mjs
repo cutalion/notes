@@ -35,12 +35,74 @@ function pathParts(path) {
   return path.split(/(?<=\/)/).flatMap((part, index) => index ? [element('wbr', {}, []), text(part)] : [text(part)]);
 }
 
-function fileLink(path, id) {
-  const slash = path.lastIndexOf('/');
-  const label = [element('span', {}, [text(path.slice(slash + 1))])];
-  if (slash > 0) label.push(element('small', {}, pathParts(path.slice(0, slash))));
-  const link = element('a', { href: `#${id}`, title: path, ariaLabel: path }, label);
-  return element('li', {}, [link]);
+function fileTree(files) {
+  const folder = () => ({ folders: new Map(), files: [] });
+  const root = folder();
+  const counts = new Map();
+  for (const { path, id, call } of files) {
+    const parts = path.split('/').filter(Boolean);
+    const name = parts.pop() || path;
+    let parent = root;
+    for (const part of parts) {
+      if (!parent.folders.has(part)) parent.folders.set(part, folder());
+      parent = parent.folders.get(part);
+    }
+    parent.files.push({ name, path, id, call });
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+
+  function list(parent, prefix = '') {
+    const items = [];
+    for (let [name, child] of parent.folders) {
+      // A chain with no branches needs just one disclosure, even for a deeply nested file.
+      while (!child.files.length && child.folders.size === 1) {
+        const [part, next] = child.folders.entries().next().value;
+        name += `/${part}`;
+        child = next;
+      }
+      const path = prefix + name;
+      const summary = element('summary', { title: path }, [
+        icon('<path d="m6 9 6 6 6-6"/>'),
+        icon('<path d="M2 5a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M2 9h20"/>'),
+        element('span', {}, [text(name)]),
+      ]);
+      items.push(element('li', {}, [element('details', { open: true }, [summary, list(child, `${path}/`)])]));
+    }
+    for (const { name, path, id, call } of parent.files) {
+      const label = [
+        icon('<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Zm0 0v5h5"/>'),
+        element('span', {}, [text(name)]),
+      ];
+      // Each visit to the same file still has its own jump target in the trace.
+      const repeated = counts.get(path) > 1;
+      if (repeated) label.push(element('small', {}, [text(`#${call}`)]));
+      const title = repeated ? `${path} (call ${call})` : path;
+      items.push(element('li', {}, [element('a', { href: `#${id}`, title, ariaLabel: title }, label)]));
+    }
+    return element('ul', {}, items);
+  }
+
+  return list(root);
+}
+
+function filePanel(trace, files) {
+  const id = `trace-${trace}-files`;
+  const toggle = element('button', {
+    type: 'button', className: ['trace-toggle'], ariaControls: id, ariaExpanded: 'true',
+    ariaLabel: 'Collapse file tree', title: 'Collapse file tree',
+  }, [
+    element('span', {}, [text('Files')]),
+    icon('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/><path d="m16 9-3 3 3 3"/>'),
+  ]);
+  const nav = element('nav', { id, className: ['trace-files'], ariaLabel: `Code trace ${trace}` }, [fileTree(files)]);
+  const handle = element('div', {
+    className: ['notes-sidebar-resizer', 'trace-resizer'], role: 'separator', tabIndex: 0, ariaOrientation: 'vertical',
+    ariaLabel: 'Resize file tree', ariaControls: id,
+  }, []);
+  return element('div', { className: ['trace-panel', 'not-content'], dataPagefindIgnore: '' }, [
+    element('div', { className: ['trace-panel-content'] }, [toggle, nav]),
+    handle,
+  ]);
 }
 
 function fileBlock(node, { path, url, code }, id) {
@@ -71,26 +133,22 @@ export function remarkCodeTraces() {
       let file = traceFile(node);
       if (!file) return;
       trace += 1;
-      const links = [];
+      const files = [];
       const body = [];
       const blocks = parent.children;
       let next = index;
       while (file) {
-        const id = `trace-${trace}.${links.length + 1}`;
-        links.push(fileLink(file.path, id));
+        const call = files.length + 1;
+        const id = `trace-${trace}.${call}`;
+        files.push({ path: file.path, id, call });
         body.push(fileBlock(blocks[next], file, id));
         next += 1;
         const paragraph = blocks[next]?.type === 'paragraph';
         file = traceFile(blocks[paragraph ? next + 1 : next]);
         if (file && paragraph) body.push(blocks[next++]);
       }
-      const nav = element('nav', {
-        className: ['trace-files', 'not-content'],
-        ariaLabel: `Code trace ${trace}`,
-        dataPagefindIgnore: '',
-      }, [element('ol', {}, links)]);
       blocks.splice(index, next - index, element('div', { className: ['notes-trace'] }, [
-        nav,
+        filePanel(trace, files),
         element('div', { className: ['trace-body'] }, body),
       ]));
     });

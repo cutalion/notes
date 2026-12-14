@@ -57,7 +57,8 @@
 }
 
 .notes-code-copy svg,
-.trace-file svg {
+.trace-file svg,
+.trace-panel svg {
   flex: none;
   width: var(--notes-icon-size);
   height: var(--notes-icon-size);
@@ -89,56 +90,199 @@
   font-weight: 400;
 }
 
-/* The files stay in call order, even when a call returns to an earlier file. */
 .notes-trace {
   --notes-trace-top: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height));
+  --notes-trace-bar: calc(var(--notes-control-height) + var(--notes-space-1));
   container-type: inline-size;
   display: grid;
-  grid-template-columns: min(28%, var(--notes-column) / 3) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   overflow: clip;
   border: 1px solid var(--notes-color-line);
   border-radius: var(--notes-radius-large);
 }
 
-.trace-files {
+/* The width follows the trace's column, which can be much narrower than the window. */
+.trace-panel {
+  --notes-trace-min-height: calc(var(--notes-trace-bar) + var(--notes-row-height) * 2 + var(--notes-space-2));
+  --notes-trace-default-width: clamp(
+    calc(var(--notes-column) / 3 + var(--notes-space-2)),
+    25cqi,
+    var(--notes-column) / 2
+  );
+  position: relative;
+  width: var(--notes-trace-width, var(--notes-trace-default-width));
+  min-width: calc(var(--notes-text) * 10);
+  max-width: min(50cqi, var(--notes-column) * 0.75);
   border-inline-end: 1px solid var(--notes-color-line);
   background: var(--notes-color-panel);
 }
 
-.trace-files ol {
+.trace-panel-content {
   position: sticky;
   top: var(--notes-trace-top);
-  max-height: calc(100vh - var(--notes-trace-top));
+  display: flex;
+  flex-direction: column;
+  max-height: clamp(var(--notes-trace-min-height), var(--notes-trace-bottom, 100vh) - var(--notes-trace-top), 100%);
+}
+
+.trace-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: var(--notes-control-height);
+  margin: calc(var(--notes-space-1) / 2);
+  padding: 0 var(--notes-space-1);
+  border: 0;
+  border-radius: var(--notes-radius-small);
+  background: transparent;
+  color: var(--notes-color-body);
+  font: 600 var(--notes-text-nav) / 1.4 var(--__sl-font);
+  cursor: pointer;
+}
+
+.trace-toggle svg {
+  color: var(--notes-color-muted);
+}
+
+.trace-toggle[aria-expanded='false'] svg path:last-child {
+  transform-origin: center;
+  transform-box: fill-box;
+  scale: -1 1;
+}
+
+@container (width >= 34rem) {
+  /* Scrolling the tree must never change the height of the trace it follows. */
+  .trace-panel {
+    contain: size;
+    min-height: var(--notes-trace-min-height);
+  }
+
+  .trace-panel:has(.trace-toggle[aria-expanded='false']) {
+    min-width: 0;
+    min-height: 0;
+    width: calc(var(--notes-trace-bar) + 1px);
+  }
+
+  .trace-toggle[aria-expanded='false'] {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .trace-toggle[aria-expanded='false'] span {
+    display: none;
+  }
+}
+
+.trace-toggle[aria-expanded='false'] + .trace-files,
+.trace-panel:has(.trace-toggle[aria-expanded='false']) .trace-resizer {
+  display: none;
+}
+
+.trace-resizer {
+  position: absolute;
+  display: block;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-end: calc(var(--notes-space-1) / -2);
+}
+
+.trace-resizer:hover::after {
+  background: var(--notes-color-muted);
+}
+
+.trace-files {
+  container-type: inline-size;
   overflow: auto;
   padding: var(--notes-space-1);
-  list-style: none;
+  border-block-start: 1px solid var(--notes-color-line);
   scrollbar-width: thin;
+  font: var(--notes-text-nav) / 1.4 var(--__sl-font);
+}
+
+.trace-files ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.trace-files > ul {
+  position: relative;
+  min-width: min-content;
+  isolation: isolate;
+}
+
+.trace-files ul ul {
+  margin-inline-start: calc((var(--notes-icon-size) + var(--notes-space-1) - 1px) / 2);
+  padding-inline-start: calc(var(--notes-space-1) / 2);
+  border-inline-start: 1px solid var(--notes-color-line);
+}
+
+.trace-files :is(a, summary) {
+  display: flex;
+  align-items: center;
+  gap: var(--notes-space-1);
+  min-width: calc(var(--notes-space-12) + var(--notes-space-1));
+  /* A deep branch can scroll sideways without pushing call numbers off the other rows. */
+  max-width: 100cqi;
+  min-height: var(--notes-row-height);
+  padding-inline: calc(var(--notes-space-1) / 2);
+  border-radius: var(--notes-radius-small);
+  color: var(--notes-color-body);
+  text-decoration: none;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+
+/* The selection spans the same width at every depth of the tree. */
+.trace-files :is(a, summary)::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: var(--notes-row-height);
+  border-radius: var(--notes-radius-small);
+  z-index: -1;
+}
+
+.trace-files summary {
+  font-weight: 600;
+}
+
+.trace-files summary::-webkit-details-marker {
+  display: none;
+}
+
+.trace-files svg {
+  color: var(--notes-color-muted);
+}
+
+.trace-files summary svg:first-child {
+  margin-inline-end: calc(var(--notes-space-1) / -2);
+}
+
+.trace-files summary svg:nth-child(2) {
+  fill: color-mix(in srgb, var(--notes-color-accent) 70%, var(--notes-color-panel));
+  stroke: none;
+}
+
+.trace-files details[open] > summary svg:nth-child(2) path:last-child {
+  stroke: var(--notes-color-panel);
+}
+
+.trace-files details:not([open]) > summary svg:first-child {
+  rotate: -90deg;
 }
 
 .trace-files a {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: var(--notes-space-1);
-  padding: var(--notes-space-1);
-  border-radius: var(--notes-radius-small);
-  color: var(--notes-color-body);
-  font: var(--notes-text-nav) / 1.4 var(--__sl-font-mono);
-  text-decoration: none;
+  padding-inline-start: calc(var(--notes-icon-size) + var(--notes-space-1));
 }
 
-.trace-files a::before {
-  content: counter(list-item);
-  grid-row: span 2;
-  color: var(--notes-color-muted);
-  font: var(--notes-text-control) / 1.6 var(--__sl-font);
-}
-
-.trace-files a :is(span, small) {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.trace-files span {
+  flex: 1;
+  contain: inline-size;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .trace-files small {
@@ -146,14 +290,28 @@
   font-size: var(--notes-text-control);
 }
 
-.trace-files a:hover,
+.trace-toggle:hover,
+.trace-files :is(a, summary):hover::before,
 .trace-file :is(summary, .trace-source, .notes-code-copy):hover {
   background: var(--notes-color-hover);
 }
 
-.trace-files a[aria-current] {
-  background: var(--notes-color-accent-soft);
+.trace-files :is(a[aria-current], details:not([open]):has(a[aria-current]) > summary) {
   color: var(--notes-color-accent);
+}
+
+.trace-files :is(a[aria-current], details:not([open]):has(a[aria-current]) > summary)::before {
+  background: var(--notes-color-accent-soft);
+}
+
+.trace-files :is(a[aria-current], details:not([open]):has(a[aria-current]) > summary)::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(var(--notes-space-1) * -1);
+  height: var(--notes-space-paragraph);
+  width: calc(var(--notes-space-1) / 2);
+  border-radius: var(--notes-radius-small);
+  background: var(--notes-color-accent);
 }
 
 .trace-body,
@@ -263,32 +421,39 @@
   outline-offset: -2px;
 }
 
-/* A narrow column has room for the file list above the code. */
+/* The tree stays above the code on small screens, with room to read the selected excerpt. */
 @container (width < 34rem) {
-  .trace-files,
+  .trace-panel,
   .trace-body {
     grid-column: 1 / -1;
   }
 
-  .trace-files {
+  .trace-panel {
     position: sticky;
     top: var(--notes-trace-top);
     z-index: 1;
+    min-width: 0;
+    width: auto;
+    max-width: none;
     border-inline-end: 0;
     border-block-end: 1px solid var(--notes-color-line);
   }
 
-  .trace-files ol {
-    display: flex;
+  .trace-panel-content {
+    position: static;
+    max-height: min(30vh, calc(var(--notes-trace-bar) + var(--notes-row-height) * 6 + var(--notes-space-2)));
   }
 
-  .trace-files li {
-    flex: none;
-    max-width: 75%;
+  .trace-toggle svg {
+    rotate: 90deg;
+  }
+
+  .trace-resizer {
+    display: none;
   }
 
   .trace-file summary {
-    scroll-margin-top: var(--notes-space-12);
+    scroll-margin-top: var(--notes-trace-offset, 30vh);
   }
 }
 
@@ -298,7 +463,7 @@
     overflow: visible;
   }
 
-  .trace-files,
+  .notes-trace .trace-panel,
   .trace-file summary svg,
   .trace-file .notes-code-copy {
     display: none;

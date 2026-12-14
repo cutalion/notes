@@ -22,6 +22,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
     const widths = [
       ['notes:leftSidebarWidth', '--notes-tree-width', 192, 576],
       ['notes:rightSidebarWidth', '--notes-toc-width', 176, 512],
+      ['notes:traceTreeWidth', '--notes-trace-width', 1, Number.MAX_SAFE_INTEGER],
     ];
     for (const [key, property, min, max] of widths) {
       const width = Number(stored(key));
@@ -128,6 +129,37 @@ import Default from '@astrojs/starlight/components/Head.astro';
     }
   }
 
+  // The divider can be inside a note or at either edge of the window. Measuring the
+  // drag from its starting point keeps it under the pointer in all three places.
+  function installPanelDrag(
+    handle: HTMLElement,
+    panel: HTMLElement,
+    setWidth: (width: number, persist?: boolean) => void,
+    direction = 1,
+  ) {
+    const currentWidth = () => panel.getBoundingClientRect().width;
+    let start = 0;
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      start = currentWidth() - direction * event.clientX;
+      handle.setPointerCapture(event.pointerId);
+      document.body.classList.add('notes-sidebar-resizing');
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (handle.hasPointerCapture(event.pointerId)) setWidth(start + direction * event.clientX);
+    });
+    handle.addEventListener('lostpointercapture', () => {
+      document.body.classList.remove('notes-sidebar-resizing');
+      setWidth(currentWidth(), true);
+    });
+    handle.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      setWidth(currentWidth() + direction * (event.key === 'ArrowRight' ? 16 : -16), true);
+    });
+  }
+
   function installSidebarResizers() {
     const sides = [
       { side: 'left', container: document.querySelector<HTMLElement>('.sidebar-pane') },
@@ -149,43 +181,13 @@ import Default from '@astrojs/starlight/components/Head.astro';
       document.body.append(handle);
 
       const viewportMaximum = () => Math.min(settings.max, window.innerWidth * (side === 'left' ? 0.45 : 0.4));
-      const currentWidth = () => container.getBoundingClientRect().width;
       const setWidth = (value: number, persist = false) => {
         const width = Math.round(Math.min(viewportMaximum(), Math.max(settings.min, value)));
         document.documentElement.style.setProperty(settings.cssProperty, `${width}px`);
         handle.setAttribute('aria-valuenow', String(width));
         if (persist) localStorage.setItem(settings.storageKey, String(width));
       };
-      const widthFromPointer = (event: PointerEvent) => (
-        side === 'left' ? event.clientX : window.innerWidth - event.clientX
-      );
-      const stopResizing = (event: PointerEvent) => {
-        if (!handle.hasPointerCapture(event.pointerId)) return;
-        handle.releasePointerCapture(event.pointerId);
-        document.body.classList.remove('notes-sidebar-resizing');
-        setWidth(currentWidth(), true);
-      };
-
-      handle.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        handle.setPointerCapture(event.pointerId);
-        document.body.classList.add('notes-sidebar-resizing');
-        setWidth(widthFromPointer(event));
-      });
-      handle.addEventListener('pointermove', (event) => {
-        if (!handle.hasPointerCapture(event.pointerId)) return;
-        setWidth(widthFromPointer(event));
-      });
-      handle.addEventListener('pointerup', stopResizing);
-      handle.addEventListener('pointercancel', stopResizing);
-      handle.addEventListener('keydown', (event) => {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-        event.preventDefault();
-        const direction = event.key === 'ArrowRight' ? 1 : -1;
-        const sideDirection = side === 'left' ? direction : -direction;
-        setWidth(currentWidth() + (sideDirection * 16), true);
-      });
+      installPanelDrag(handle, container, setWidth, side === 'left' ? 1 : -1);
       const configuredWidth = Number.parseFloat(
         getComputedStyle(document.documentElement).getPropertyValue(settings.cssProperty),
       );
@@ -665,11 +667,65 @@ import Default from '@astrojs/starlight/components/Head.astro';
     onFragment(reveal);
   }
 
+  function installTracePanel(trace: HTMLElement, panel: HTMLElement, list: HTMLElement) {
+    const toggle = panel.querySelector<HTMLButtonElement>('.trace-toggle')!;
+    const handle = panel.querySelector<HTMLElement>('.trace-resizer')!;
+    const key = `notes:foldedTraceTrees:${location.pathname}`;
+    const expand = (open: boolean) => {
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.title = open ? 'Collapse file tree' : 'Expand file tree';
+      toggle.setAttribute('aria-label', toggle.title);
+    };
+    expand(!foldedBlocks(key).has(list.id));
+    toggle.addEventListener('click', () => {
+      const collapse = toggle.getAttribute('aria-expanded') === 'true';
+      expand(!collapse);
+      rememberBlockFold(key, list.id, collapse);
+    });
+
+    // Near the last call the tree has only the remaining height of the trace. Otherwise
+    // the sticky panel would slide under the page header, taking its toggle with it.
+    const fit = () => {
+      if (!handle.offsetWidth) return;
+      const bottom = Math.floor(panel.getBoundingClientRect().bottom);
+      panel.style.setProperty('--notes-trace-bottom', bottom > 0 && bottom < innerHeight ? `${bottom}px` : '');
+    };
+    window.addEventListener('scroll', fit, { passive: true });
+    window.addEventListener('resize', fit);
+
+    // CSS limits the tree to half of its own trace, including when the reader changes
+    // the column width without resizing the window.
+    const reflect = () => {
+      if (!handle.offsetWidth) return;
+      const style = getComputedStyle(panel);
+      handle.setAttribute('aria-valuemin', String(Math.round(parseFloat(style.minWidth))));
+      handle.setAttribute('aria-valuemax', String(Math.round(parseFloat(style.maxWidth))));
+      handle.setAttribute('aria-valuenow', String(panel.offsetWidth));
+      fit();
+    };
+    const observer = new ResizeObserver(reflect);
+    observer.observe(trace);
+    observer.observe(panel);
+    installPanelDrag(handle, panel, (value, persist) => {
+      const style = getComputedStyle(panel);
+      const width = Math.round(Math.min(parseFloat(style.maxWidth), Math.max(parseFloat(style.minWidth), value)));
+      document.documentElement.style.setProperty('--notes-trace-width', `${width}px`);
+      if (persist) localStorage.setItem('notes:traceTreeWidth', String(width));
+    });
+  }
+
   // Scrolling a link into view with scrollIntoView would also move the page, pulling
-  // the reader away from the code. Only the list should move.
-  function keepFileInView(list: HTMLElement, link: HTMLElement) {
+  // the reader away from the code. Only the tree should move.
+  function keepFileInView(list: HTMLElement, link: HTMLElement, reveal = false) {
+    let row = link;
+    // A direct jump opens the path. Scrolling past a file leaves folded folders alone.
+    for (let folder = link.closest('details'); folder; folder = folder.parentElement!.closest('details')) {
+      if (reveal) folder.open = true;
+      if (!folder.open) row = folder.querySelector('summary')!;
+    }
+    if (!list.clientHeight) return;
     const box = list.getBoundingClientRect();
-    const item = link.getBoundingClientRect();
+    const item = row.getBoundingClientRect();
     if (item.left < box.left || item.right > box.right) {
       list.scrollLeft += item.left - box.left - (box.width - item.width) / 2;
     }
@@ -685,18 +741,21 @@ import Default from '@astrojs/starlight/components/Head.astro';
     const folded = foldedBlocks(storageKey);
     const jumps = new Map<HTMLElement, () => void>();
     for (const trace of traces) {
-      const list = trace.querySelector<HTMLOListElement>('.trace-files ol');
-      if (!list) continue;
-      const links = list.querySelectorAll('a');
+      const panel = trace.querySelector<HTMLElement>('.trace-panel');
+      const list = panel?.querySelector<HTMLElement>('.trace-files');
+      if (!panel || !list) continue;
+      installTracePanel(trace, panel, list);
+      // The tree groups paths by folder, while the excerpts stay in call order.
+      const links = new Map([...list.querySelectorAll('a')].map((link) => [link.hash.slice(1), link]));
       const files = [...trace.querySelectorAll<HTMLDetailsElement>('.trace-file details')];
       let current: HTMLAnchorElement | undefined;
-      const select = (file: HTMLDetailsElement) => {
-        const link = links[files.indexOf(file)];
-        if (!link || current === link) return;
+      const select = (file: HTMLDetailsElement, reveal = false) => {
+        const link = links.get(file.querySelector('summary')!.id);
+        if (!link || (current === link && !reveal)) return;
         current?.removeAttribute('aria-current');
         current = link;
         current.setAttribute('aria-current', 'location');
-        keepFileInView(list, current);
+        keepFileInView(list, current, reveal);
       };
       for (const file of files) {
         const summary = file.querySelector('summary')!;
@@ -707,7 +766,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
         file.addEventListener('focusin', () => select(file));
         jumps.set(summary, () => {
           file.open = true;
-          select(file);
+          select(file, true);
         });
       }
       const first = files[0];
@@ -715,10 +774,12 @@ import Default from '@astrojs/starlight/components/Head.astro';
       select(first);
 
       // Follow the file under the fixed header at the same height a jump lands.
-      // A narrow column puts the file list here too, even on a wide screen.
+      // A narrow column puts the tree here too, even on a wide screen.
       let observer: IntersectionObserver | undefined;
       const follow = () => {
         observer?.disconnect();
+        const offset = getComputedStyle(panel).position === 'sticky' ? panel.offsetHeight : 0;
+        trace.style.setProperty('--notes-trace-offset', `${offset}px`);
         const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)
           + parseFloat(getComputedStyle(first.querySelector('summary')!).scrollMarginTop);
         observer = new IntersectionObserver((entries) => {
@@ -726,9 +787,11 @@ import Default from '@astrojs/starlight/components/Head.astro';
           if (visible?.target instanceof HTMLDetailsElement) select(visible.target);
         }, { rootMargin: `-${top}px 0px ${top + 1 - window.innerHeight}px` });
         for (const file of files) observer.observe(file);
-        if (current) keepFileInView(list, current);
       };
-      new ResizeObserver(follow).observe(list);
+      new ResizeObserver(follow).observe(panel);
+      new ResizeObserver(() => {
+        if (current) keepFileInView(list, current);
+      }).observe(list);
       window.addEventListener('resize', follow);
     }
     onFragment((anchor) => {

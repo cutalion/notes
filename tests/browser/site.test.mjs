@@ -674,23 +674,113 @@ test('a diagram folds to its header, the choice persists, and its source is copi
   await context.close();
 });
 
+// The diagrams above the trace move the divider while they render.
+async function waitForTraceLayout(page) {
+  await page.waitForFunction(() =>
+    document.querySelectorAll('.mermaid-block').length === document.querySelectorAll('pre.mermaid').length);
+}
+
+test('a trace groups files in folders that fold without hiding the code', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${baseUrl}/guide/order-lifecycle/`);
+  await waitForTraceLayout(page);
+  const trace = page.locator('.notes-trace');
+  const tree = trace.getByRole('navigation');
+  const folder = tree.locator('summary[title="app/services/payments"]');
+  const file = tree.getByRole('link', { name: 'app/services/payments/capture.rb' });
+  assert.deepEqual(await tree.locator('summary').allTextContents(), ['app', 'jobs', 'services/payments', 'models']);
+  assert.deepEqual(await tree.locator('a').allTextContents(), ['capture_job.rb', 'capture.rb', 'order.rb']);
+  assert.ok((await file.boundingBox()).x > (await folder.boundingBox()).x);
+  assert.equal(await file.getAttribute('title'), 'app/services/payments/capture.rb');
+  await folder.press('Enter');
+  assert.equal(await file.isVisible(), false);
+  assert.equal(await tree.locator('a:visible').count(), 2);
+  assert.equal(await trace.locator('pre:visible').count(), 3);
+  await folder.click();
+  await file.click();
+  assert.equal(await file.getAttribute('aria-current'), 'location');
+  assert.equal(await trace.locator('.trace-file summary:focus').textContent(), 'app/services/payments/capture.rb');
+
+  // Less than a full tree fits beside the last excerpt. Its toggle and current row stay in reach.
+  await tree.locator('a').last().click();
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.trace-panel');
+    const top = document.querySelector('header').getBoundingClientRect().bottom;
+    const toggle = panel.querySelector('button').getBoundingClientRect();
+    const current = panel.querySelector('a[aria-current]').getBoundingClientRect();
+    return toggle.top >= top && current.top >= toggle.bottom && current.bottom <= panel.getBoundingClientRect().bottom;
+  });
+  assert.equal(await tree.locator('a[aria-current]').textContent(), 'order.rb');
+  await page.close();
+});
+
+test('a trace tree resizes by drag or keyboard and gives the space back to the code when collapsed', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${baseUrl}/guide/order-lifecycle/`);
+  await waitForTraceLayout(page);
+  const trace = page.locator('.notes-trace');
+  const panel = trace.locator('.trace-panel');
+  const tree = trace.getByRole('navigation');
+  const handle = trace.getByRole('separator', { name: 'Resize file tree' });
+  const body = trace.locator('.trace-body');
+  const width = async (element) => Math.round((await element.boundingBox()).width);
+  const drag = async (distance) => {
+    const { x, y, width: grip } = await handle.boundingBox();
+    await page.mouse.move(x + grip / 2, y + 80);
+    await page.mouse.down();
+    await page.mouse.move(x + grip / 2 + distance, y + 80);
+    await page.mouse.up();
+  };
+  await trace.scrollIntoViewIfNeeded();
+  const before = await width(panel);
+  const column = await width(trace);
+  await drag(48);
+  assert.equal(await width(panel), before + 48);
+  assert.equal(await width(trace), column);
+  await handle.press('ArrowLeft');
+  assert.equal(await width(panel), before + 32);
+  const resized = await width(body);
+  await trace.getByRole('button', { name: 'Collapse file tree' }).click();
+  assert.equal(await tree.isVisible(), false);
+  assert.equal(await handle.isVisible(), false);
+  assert.ok(await width(body) > resized);
+  assert.equal(await trace.locator('pre:visible').count(), 3);
+  await page.reload();
+  await waitForTraceLayout(page);
+  const expand = trace.getByRole('button', { name: 'Expand file tree' });
+  await expand.waitFor();
+  assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+  await expand.press('Enter');
+  assert.equal(await tree.isVisible(), true);
+  assert.equal(await width(body), resized);
+  await handle.press('ArrowRight');
+  assert.equal(await width(panel), before + 48);
+  await page.waitForFunction(() => document.querySelector('.trace-resizer').hasAttribute('aria-valuemax'));
+  const maximum = Number(await handle.getAttribute('aria-valuemax'));
+  await trace.scrollIntoViewIfNeeded();
+  await drag(column / 2);
+  assert.equal(await width(panel), maximum);
+  assert.ok(maximum <= column / 2);
+  await drag(-column / 2);
+  assert.equal(await width(panel), Number(await handle.getAttribute('aria-valuemin')));
+  await page.close();
+});
+
 test('a trace jumps to a folded file, remembers other folds and links to the original lines', async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const route = `${baseUrl}/guide/order-lifecycle/`;
   const trace = page.locator('.notes-trace');
-  const files = trace.locator('details');
+  const files = trace.locator('.trace-file details');
   const links = trace.locator('nav a');
   const capture = files.nth(1);
   const summary = capture.locator('summary');
   const jump = links.nth(1);
-  const settled = () => page.waitForFunction(() =>
-    document.querySelectorAll('.mermaid-block').length === document.querySelectorAll('pre.mermaid').length);
   await page.goto(route);
-  await settled();
+  await waitForTraceLayout(page);
   assert.deepEqual(await files.locator('summary').allTextContents(), [
     'app/jobs/capture_job.rb', 'app/services/payments/capture.rb', 'app/models/order.rb',
   ]);
-  assert.equal(await trace.locator('details[open]').count(), 3);
+  assert.equal(await trace.locator('.trace-file details[open]').count(), 3);
   assert.equal(await links.first().getAttribute('aria-current'), 'location');
   assert.equal(await trace.locator('.trace-source').count(), 2);
   assert.equal((await page.request.get(`${baseUrl}/source/app/jobs/capture_job.rb/`)).status(), 404);
@@ -702,7 +792,7 @@ test('a trace jumps to a folded file, remembers other folds and links to the ori
   assert.equal(await trace.locator('pre:visible').count(), 1);
   assert.equal(await trace.locator('p').isVisible(), true);
   await page.reload();
-  await settled();
+  await waitForTraceLayout(page);
   assert.equal(await trace.locator('pre:visible').count(), 1);
 
   const fragment = await jump.getAttribute('href');
@@ -723,7 +813,7 @@ test('a trace jumps to a folded file, remembers other folds and links to the ori
   await page.locator('.sl-heading-wrapper:has(#capture) .notes-fold').click();
   assert.equal(await trace.isVisible(), false);
   await page.reload();
-  await settled();
+  await waitForTraceLayout(page);
   await capture.locator('pre').waitFor();
   assert.equal(await files.first().locator('pre').isVisible(), false);
   await trace.getByRole('link', { name: 'Open app/services/payments/capture.rb' }).click();
@@ -741,7 +831,7 @@ test('a trace numbers and copies each excerpt and keeps long lines inside the co
     });
   });
   await page.goto(`${baseUrl}/guide/order-lifecycle/`);
-  await page.waitForFunction(() => document.querySelectorAll('.mermaid-block').length === document.querySelectorAll('pre.mermaid').length);
+  await waitForTraceLayout(page);
   const trace = page.locator('.notes-trace');
   const nav = trace.locator('nav');
   const code = trace.locator('pre').last();
@@ -760,16 +850,20 @@ test('a trace numbers and copies each excerpt and keeps long lines inside the co
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   assert.notEqual(await keyword.evaluate((token) => getComputedStyle(token).color), dark);
   await page.setViewportSize({ width: 390, height: 800 });
+  assert.equal(await trace.locator('.trace-resizer').isVisible(), false);
+  await trace.getByRole('button', { name: 'Collapse file tree' }).click();
+  assert.equal(await nav.isVisible(), false);
+  await trace.getByRole('button', { name: 'Expand file tree' }).click();
   await nav.locator('a').last().click();
   const phoneMenu = await nav.boundingBox();
-  const target = await trace.locator('summary').last().boundingBox();
+  const target = await trace.locator('.trace-file summary').last().boundingBox();
   assert.ok(phoneMenu.y + phoneMenu.height <= target.y && target.y < 800);
   assert.equal(await code.evaluate((pre) => pre.scrollWidth > pre.clientWidth && getComputedStyle(pre).overflowX === 'auto'), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
-  // Moving back through the code brings the corresponding file back into the narrow list.
-  await trace.locator('summary').first().evaluate((element) => element.scrollIntoView());
-  await nav.locator('li:first-child a[aria-current]').waitFor();
+  // Moving back through the code brings the corresponding file back into the narrow tree.
+  await trace.locator('.trace-file summary').first().evaluate((element) => element.scrollIntoView());
+  await nav.locator('a[href="#trace-1.1"][aria-current]').waitFor();
   const row = await nav.locator('a').first().boundingBox();
   assert.ok(row.x >= phoneMenu.x && row.x + row.width <= phoneMenu.x + phoneMenu.width);
   await page.close();

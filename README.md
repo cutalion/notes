@@ -91,9 +91,11 @@ Link an image or another binary file the same way. The site serves a repository 
 
 ## Trace a call across files
 
-This [example note](tests/fixture/docs/guide/order-lifecycle.md#capture) follows a payment from the capture job through the payment service to the order model. Choose a file on the left to jump to it, or click its header to fold it. On narrow screens the file list moves above the code.
+This [example note](tests/fixture/docs/guide/order-lifecycle.md#capture) follows a payment from the capture job through the payment service to the order model. Choose a file in the tree to jump to its excerpt. If a file appears more than once, the numbers beside its name show which call each link opens. Click a folder to fold its branch, or click an excerpt's header to fold the code.
 
-![A code trace with three files in call order beside their numbered Ruby excerpts](.github/screenshots/trace.png)
+Drag the divider to resize the tree, or focus it and use the left and right arrow keys. Click **Files** to collapse the tree and the panel icon to bring it back. In a narrow column the tree moves above the code.
+
+![A file tree beside three Ruby excerpts in call order](.github/screenshots/trace.png)
 
 Add `trace` after the language of each code fence. Put the files in call order and start each excerpt with `# path`. Keep the class, method, and call, use `...` for skipped lines, and leave out closing `end` lines. You can put one short Markdown paragraph between consecutive excerpts. A heading or another kind of block ends the trace.
 

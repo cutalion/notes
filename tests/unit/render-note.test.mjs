@@ -118,7 +118,12 @@ again
   assert.deepEqual(headings.map(({ slug }) => slug), ['another-request']);
   assert.equal(html.match(/class="notes-trace"/g).length, 2);
   const ids = ['trace-1.1', 'trace-1.2', 'trace-1.3', 'trace-2.1'];
-  assert.deepEqual([...html.matchAll(/href="#(trace-[^"]+)"/g)].map((match) => match[1]), ids);
+  assert.deepEqual([...html.matchAll(/href="#(trace-[^"]+)"/g)].map((match) => match[1]), [
+    'trace-1.1', 'trace-1.3', 'trace-1.2', 'trace-2.1',
+  ]);
+  assert.match(html, /<span>request.rb<\/span><small>#1<\/small>/);
+  assert.match(html, /<span>request.rb<\/span><small>#3<\/small>/);
+  assert.match(html, /href="#trace-2.1" title="app\/request.rb"/);
   assert.deepEqual([...html.matchAll(/<summary id="([^"]+)"/g)].map((match) => match[1]), ids);
   assert.match(html, /<p>Before\.<\/p>\s*<div class="notes-trace">/);
   assert.match(html, /<\/div>\s*<p>After\.<\/p>/);
@@ -127,6 +132,23 @@ again
   assert.equal(html.match(/class="trace-source"/g).length, 1);
   assert.equal(html.match(/class="notes-code-copy"/g).length, 4);
   assert.doesNotMatch(html, /# app\/request.rb/);
+});
+
+test('a trace shares folders, joins single-child paths and leaves top-level files at the root', async (t) => {
+  const root = temporaryDirectory(t, 'notes-root-');
+  const file = path.join(root, 'trace.md');
+  const paths = ['app/services/orders/create.rb', 'app/models/order.rb', 'app/services/orders/update.rb', 'main.rb'];
+  fs.writeFileSync(file, paths.map((name) => `\`\`\`ruby trace\n# ${name}\ncall\n\`\`\``).join('\n\n'));
+  const renderer = await createNoteRenderer({ root, cacheRoot: temporaryDirectory(t, 'notes-cache-') });
+  const { html } = await renderer.render(file);
+  const tree = html.match(/<nav [^>]*>(.*?)<\/nav>/s)[1];
+  assert.deepEqual([...tree.matchAll(/<summary title="([^"]+)"/g)].map((match) => match[1]), [
+    'app', 'app/services/orders', 'app/models',
+  ]);
+  assert.deepEqual([...tree.matchAll(/<span>([^<]+)<\/span>/g)].map((match) => match[1]), [
+    'app', 'services/orders', 'create.rb', 'update.rb', 'models', 'order.rb', 'main.rb',
+  ]);
+  assert.match(tree, /<\/details><\/li><li><a href="#trace-1.4" title="main.rb"/);
 });
 
 test('only a marked fence with a path and code becomes a trace, and the path is plain text', async (t) => {
