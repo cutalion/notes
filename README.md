@@ -25,7 +25,7 @@ The install downloads about 700MB of dependencies, most of it Astro, Mermaid, an
 Run the commands from the root of the repository that holds the notes:
 
 ```sh
-notes dev            # serve the notes and update the site when a note changes
+notes dev            # serve the notes and reload open tabs when a note changes
 notes build          # render every note and report the broken local links
 notes serve          # build, then serve the result without watching
 ```
@@ -33,6 +33,8 @@ notes serve          # build, then serve the result without watching
 Each command takes the notes folder as an optional argument, for example `notes dev handbook`. Without it, the notes are read from `docs`.
 
 `notes dev` prints the address of the site, `http://127.0.0.1:4321/` by default. When that port is busy and you did not ask for a port, it takes the next free one, so two repositories can serve their notes side by side.
+
+When you add, edit, or delete a note, open tabs for that site reload automatically once the pages, sidebar, and search index are ready.
 
 `notes dev` reports a note with broken frontmatter and keeps serving the rest. It does not check links. `notes build` does: it lists each link to a missing note, heading, attachment, or source line as a warning. With `--strict`, such a link fails the build.
 
@@ -148,7 +150,7 @@ The first run, and the first run after an update of `notes`, builds the page she
 npm install
 npm run check          # unit tests, then the Astro and TypeScript check
 npm run test:browser   # builds the fixture notes and drives the site in Chromium
-npm run test:fixture   # starts the dev server, adds a note, and checks the memory peak
+npm run test:fixture   # checks automatic reload and peak memory on the dev server
 ```
 
 The tests use the small repository in `tests/fixture`. The browser tests need a Chromium that Playwright can find, or its path in `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`.

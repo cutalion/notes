@@ -11,7 +11,7 @@ import { createSourceRenderer } from './render-source.mjs';
 import { buildSearchIndex } from './search-index.mjs';
 import { ensureShell } from './shell.mjs';
 import { writeSidebar } from './sidebar.mjs';
-import { createSiteHandler, startSiteServer } from './site-server.mjs';
+import { createLiveReload, createSiteHandler, startSiteServer } from './site-server.mjs';
 import { removeNote, updateNote, writeSiteIndex } from './site-index.mjs';
 
 const host = '127.0.0.1';
@@ -64,7 +64,8 @@ fs.rmSync(pagesRoot, { recursive: true, force: true });
 for (const file of listNoteFiles()) await refreshNote(file);
 await publishSiteData();
 
-const handler = createSiteHandler({ shellRoot, pagesRoot, sourceRenderer });
+const liveReload = createLiveReload();
+const handler = createSiteHandler({ shellRoot, pagesRoot, sourceRenderer, liveReload });
 const server = await startSiteServer({ handler, host, port: options.port, orNextFree: options.portIsDefault });
 console.log(`[notes] Ready in ${((Date.now() - started) / 1000).toFixed(1)}s: http://${host}:${server.address().port}/`);
 
@@ -89,16 +90,20 @@ async function flush() {
   }
   for (const file of changed) await refreshNote(file);
   await publishSiteData();
+  if (!flushTimer) liveReload.reload();
   console.log(`[notes] Updated ${changed.length + removed.length} path(s) in ${Date.now() - updateStarted}ms.`);
 }
 
-// Changes made while an update runs wait for it, then go out together.
+// A timer can expire while the previous update runs. Only the newest timer may
+// publish the pending edits, so a burst of saves ends in a single reload.
 function scheduleFlush() {
   clearTimeout(flushTimer);
-  flushTimer = setTimeout(async () => {
+  const timer = setTimeout(async () => {
     await flushing;
+    if (timer !== flushTimer) return;
     flushing = flush().catch((error) => console.error(error));
   }, 100);
+  flushTimer = timer;
 }
 
 const watcher = chokidar.watch(notesRoot, { ignoreInitial: true, ignored: isIgnored });
@@ -112,6 +117,8 @@ watcher
 function stop() {
   watcher.close();
   server.close();
+  // A browser may keep its event stream open for as long as the tab is open.
+  server.closeAllConnections();
 }
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);

@@ -77,6 +77,15 @@ async function routeStatus(route = '/') {
   }
 }
 
+async function search(page, phrase) {
+  return page.evaluate(async (phrase) => {
+    const pagefind = await import('/pagefind/pagefind.js');
+    await pagefind.init();
+    const response = await pagefind.search(phrase);
+    return Promise.all(response.results.map(async (result) => (await result.data()).url));
+  }, phrase);
+}
+
 function capture(chunk) {
   const text = chunk.toString();
   serverOutput += text;
@@ -124,6 +133,16 @@ try {
   );
   memorySampler = setInterval(sampleMemory, 50);
 
+  browser = await chromium.launch({ headless: true, executablePath: browserExecutable() });
+  const context = await browser.newContext();
+  const home = await context.newPage();
+  await home.goto(baseUrl);
+  const link = home.locator('a[data-note-path="zz-fixture/search-fixture.md"]');
+  assert.equal(await link.count(), 0);
+  const page = await context.newPage();
+  const noteUrl = `${baseUrl}${fixtureRoute}#_top`;
+  assert.equal((await page.goto(noteUrl)).status(), 404);
+
   fs.mkdirSync(fixtureSourceDirectory, { recursive: true });
   fs.writeFileSync(fixtureSourceFile, 'class Quasar\nend\n');
   fs.mkdirSync(fixtureDirectory, { recursive: true });
@@ -153,20 +172,31 @@ The unique Pagefind phrase is quasar plumage 93817. It links [a model of its own
   assert.equal(sourceResponse.status, 200);
   assert.match(await sourceResponse.text(), /<div class="source-code">/);
 
-  browser = await chromium.launch({ headless: true, executablePath: browserExecutable() });
-  const page = await browser.newPage();
-  await page.goto(baseUrl);
-  assert.equal(await page.locator('a[data-note-path="zz-fixture/search-fixture.md"]').count(), 1);
-  await page.goto(`${baseUrl}${fixtureRoute}`);
+  await link.waitFor({ state: 'attached' });
+  await page.getByRole('heading', { name: 'Dynamic navigation fixture' }).waitFor();
   assert.equal(await page.locator('a[aria-current="page"][data-note-path="zz-fixture/search-fixture.md"]').count(), 1);
-  const results = await page.evaluate(async () => {
-    const pagefind = await import('/pagefind/pagefind.js');
-    await pagefind.init();
-    const response = await pagefind.search('quasar plumage 93817');
-    return Promise.all(response.results.map(async (result) => (await result.data()).url));
-  });
-  assert.ok(results.includes(fixtureRoute));
-  console.log('The running dev server added the fixture to navigation and Pagefind.');
+  assert.ok((await search(page, 'quasar plumage 93817')).includes(fixtureRoute));
+
+  // A seventh tab must still load when the browser allows six connections to the site.
+  const sources = [];
+  for (let i = 0; i < 5; i++) {
+    const source = await context.newPage();
+    await source.goto(`${baseUrl}${fixtureSourceRoute}`);
+    await source.locator('.source-code').waitFor();
+    sources.push(source);
+  }
+
+  fs.appendFileSync(fixtureFile, '\nThe new search phrase is cobalt feather 76291.\n');
+  await page.getByText('The new search phrase is cobalt feather 76291.').waitFor();
+  assert.equal(page.url(), noteUrl);
+  assert.ok((await search(page, 'cobalt feather 76291')).includes(fixtureRoute));
+
+  fs.rmSync(fixtureFile);
+  for (const tab of [page, ...sources]) {
+    await tab.getByRole('heading', { name: '404', exact: true }).waitFor();
+  }
+  await link.waitFor({ state: 'detached' });
+  console.log('Open tabs reloaded when a note was added, edited and removed, with fresh navigation and search.');
 } finally {
   await browser?.close();
   if (fs.existsSync(fixtureFile)) fs.rmSync(fixtureFile);

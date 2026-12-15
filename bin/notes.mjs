@@ -10,7 +10,7 @@ Run it from the root of a repository. It renders the Markdown notes in [dir] (de
 and writes everything it builds to a hidden folder there.
 
 Commands:
-  dev      Serve the notes and update the site when a note changes
+  dev      Serve the notes and reload open tabs when a note changes
   build    Render every note and report the broken local links
   serve    Build, then serve the result without watching
 

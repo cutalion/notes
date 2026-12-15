@@ -12,6 +12,7 @@ import { resolveStaticFile, sendFile } from './static-server.mjs';
 
 const sourceShellPage = path.join('source', 'sourcepathmarker', 'index.html');
 const defaultRoots = { notesRoot, repoRoot };
+const eventsPath = '/_notes/events';
 // The browser loads Mermaid and its ELK layout as their packages ship them: prebuilt modules that
 // find each other by relative paths. Bundling them into the shell took most of the time and of
 // the memory of its build.
@@ -94,8 +95,39 @@ export function resolveSiteRoute({ requestUrl, index, shellRoot, pagesRoot, sear
   if (asset) return { kind: 'file', file: asset };
 }
 
+// The same pages on disk can be served by both dev and preview. Only dev adds the script.
+export function createLiveReload() {
+  const client = fs.readFileSync(new URL('../src/live-reload.js', import.meta.url), 'utf8');
+  const streams = new Set();
+  let version = Date.now();
+
+  function sendVersion(response) {
+    response.write(`data: ${version}\n\n`);
+  }
+
+  return {
+    get script() {
+      return `<script data-events="${eventsPath}" data-version="${version}">${client}</script>`;
+    },
+    connect(request, response) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      if (request.method === 'HEAD') return response.end();
+      sendVersion(response);
+      // Browsers allow six HTTP/1.1 connections to one site. Leave two for page loads
+      // and let extra tabs reconnect for the latest version until a stream is free.
+      if (streams.size >= 4) return response.end('retry: 1000\n\n');
+      streams.add(response);
+      response.once('close', () => streams.delete(response));
+    },
+    reload() {
+      version++;
+      for (const stream of streams) sendVersion(stream);
+    },
+  };
+}
+
 // Every request reads what it needs from disk; the process keeps no pages, sidebar, or index in memory.
-export function createSiteHandler({ shellRoot, pagesRoot, sourceRenderer }) {
+export function createSiteHandler({ shellRoot, pagesRoot, sourceRenderer, liveReload }) {
   return async function handle(request, response) {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       response.writeHead(405, { Allow: 'GET, HEAD' });
@@ -104,24 +136,29 @@ export function createSiteHandler({ shellRoot, pagesRoot, sourceRenderer }) {
     const requestUrl = request.url || '/';
     const pathname = decodedPathname(requestUrl);
     if (pathname === undefined) return sendHtml(request, response, 'Bad request', 400);
+    if (liveReload && pathname === eventsPath) return liveReload.connect(request, response);
 
-    const sidebar = readJson(sidebarFile);
     const index = readJson(siteIndexFile);
     const target = resolveSiteRoute({ requestUrl, index, shellRoot, pagesRoot, searchDir: currentSearchDir() });
-
     if (target?.kind === 'file') return sendFile(request, response, target.file);
-    if (target?.kind === 'page') {
-      return sendHtml(request, response, insertSidebar(fs.readFileSync(target.file, 'utf8'), sidebar, target.route));
+
+    const sidebar = readJson(sidebarFile);
+    const script = liveReload?.script;
+    function sendPage(page, route, status) {
+      if (script) page = page.replace('</head>', () => `${script}</head>`);
+      return sendHtml(request, response, insertSidebar(page, sidebar, route), status);
     }
+
+    if (target?.kind === 'page') return sendPage(fs.readFileSync(target.file, 'utf8'), target.route);
     if (target?.kind === 'source') {
       const template = fs.readFileSync(path.join(shellRoot, sourceShellPage), 'utf8');
       const page = fillSourcePage(template, target.entry, await sourceRenderer.render(target.entry));
-      return sendHtml(request, response, insertSidebar(page, sidebar, pathname));
+      return sendPage(page, pathname);
     }
 
     const route = pathname.length > 1 ? pathname.replace(/\/$/, '') : '/';
     const notFound = fs.readFileSync(path.join(shellRoot, '404.html'), 'utf8');
-    return sendHtml(request, response, insertSidebar(notFound, sidebar, route), 404);
+    return sendPage(notFound, route, 404);
   };
 }
 
