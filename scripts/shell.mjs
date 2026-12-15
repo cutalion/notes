@@ -76,11 +76,23 @@ async function buildShell(outDir) {
   const temporaryDir = `${outDir}.${process.pid}.tmp`;
   const astro = path.join(outRoot, 'node_modules', 'astro', 'bin', 'astro.mjs');
   const keepLinks = ['--preserve-symlinks', '--preserve-symlinks-main'];
+  // If the output is outside its working directory, Astro puts every build in the same
+  // .astro/.prerender folder. Run it beside the dependencies with the site settings resolved.
   await runFile(process.execPath, [...keepLinks, astro, 'build', '--root', outRoot, '--outDir', temporaryDir], {
-    cwd: repoRoot,
-    env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' },
+    cwd: outRoot,
+    env: {
+      ...process.env,
+      ASTRO_TELEMETRY_DISABLED: '1',
+      NOTES_OUT: outRoot,
+      NOTES_TITLE: options.title,
+      NOTES_DESCRIPTION: options.description,
+    },
     maxBuffer: 64 * 1024 * 1024,
   });
+  return temporaryDir;
+}
+
+function publishShell(temporaryDir, outDir) {
   try {
     fs.renameSync(temporaryDir, outDir);
   } catch (error) {
@@ -101,10 +113,14 @@ export async function ensureShell() {
   prepareAstroRoot();
   const hash = shellHash();
   const root = path.join(shellRoot, hash);
-  if (!fs.existsSync(root)) await buildShell(root);
+  const temporaryDir = fs.existsSync(root) ? undefined : await buildShell(root);
+  // Another server can clean up at the same time. It must see the site's pointer
+  // before it sees the finished shell, so it cannot mistake a new shell for an old one.
   writeFileAtomically(path.join(siteRoot, 'shell'), hash);
+  if (temporaryDir) publishShell(temporaryDir, root);
+  const shells = fs.readdirSync(shellRoot);
   const used = shellsInUse();
-  for (const name of fs.readdirSync(shellRoot)) {
+  for (const name of shells) {
     const stale = !used.has(name) && !['astro', 'vite'].includes(name) && !name.endsWith('.tmp');
     if (stale) fs.rmSync(path.join(shellRoot, name), { recursive: true, force: true });
   }

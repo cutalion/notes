@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 
 // Defaults give way to `notes.config.mjs`, and that file gives way to the command line, which
@@ -17,6 +18,7 @@ export function resolveOptions({ repoRoot, config = {}, env = {} }) {
     dir: env.NOTES_DIR,
     out: env.NOTES_OUT,
     title: env.NOTES_TITLE,
+    description: env.NOTES_DESCRIPTION,
     port: env.NOTES_PORT,
     strict: env.NOTES_STRICT === undefined ? undefined : env.NOTES_STRICT === '1',
   };
@@ -25,14 +27,16 @@ export function resolveOptions({ repoRoot, config = {}, env = {} }) {
 
   const dir = path.resolve(repoRoot, options.dir);
   const out = path.resolve(repoRoot, options.out);
-  // Each notes folder keeps its pages and caches apart, so two folders of one repository can be served at once.
-  const siteName = (path.relative(repoRoot, dir) || 'root').replaceAll('..', 'up').replace(/[^\w.-]+/g, '-');
+  // The readable name alone would put docs/foo and docs-foo in the same folder.
+  // Two repositories can also share an output folder through --out.
+  const siteName = (path.relative(repoRoot, dir) || 'root').replaceAll('..', 'up').replace(/[^\w.-]+/g, '-').slice(0, 64);
+  const siteId = crypto.createHash('sha256').update(`${repoRoot}\0${dir}`).digest('hex').slice(0, 16);
 
   return {
     ...options,
     dir,
     out,
-    site: path.join(out, 'sites', siteName),
+    site: path.join(out, 'sites', `${siteName}-${siteId}`),
     port: Number(options.port),
     // A server may move to the next free port only when nobody asked for this one.
     portIsDefault: config.port === undefined && env.NOTES_PORT === undefined,

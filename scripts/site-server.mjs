@@ -8,7 +8,7 @@ import { fillSourcePage } from './render-source.mjs';
 import { currentSearchDir } from './search-index.mjs';
 import { insertSidebar, sidebarFile } from './sidebar.mjs';
 import { resolveSiteFile, siteIndexFile } from './site-index.mjs';
-import { resolveStaticFile, sendFile } from './static-server.mjs';
+import { contained, resolveStaticFile, sendFile } from './static-server.mjs';
 
 const sourceShellPage = path.join('source', 'sourcepathmarker', 'index.html');
 const defaultRoots = { notesRoot, repoRoot };
@@ -88,7 +88,7 @@ export function resolveSiteRoute({ requestUrl, index, shellRoot, pagesRoot, sear
     if (entry) return { kind: 'source', entry };
   } else {
     const pageFile = notePageFile(pagesRoot, route);
-    if (isFile(pageFile)) return { kind: 'page', file: pageFile, route };
+    if (contained(pagesRoot, pageFile) && isFile(pageFile)) return { kind: 'page', file: pageFile, route };
   }
 
   const asset = shellAsset(shellRoot, pathname, requestUrl);

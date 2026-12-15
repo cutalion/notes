@@ -26,6 +26,7 @@ function siteFixture(t) {
     favicon: write('shell/favicon.svg'),
     search: write('search/pagefind.js'),
   };
+  write('other-site/pages/topic/note/index.html');
   write('shell/notespathmarker/index.html');
   const site = {
     index: {
@@ -51,6 +52,11 @@ test('resolves note pages with and without a trailing slash', (t) => {
   assert.deepEqual(resolve('/topic/note'), { kind: 'page', file: files.page, route: '/topic/note' });
   assert.deepEqual(resolve('/'), { kind: 'page', file: files.home, route: '/' });
   assert.equal(resolve('/topic/other/'), undefined);
+});
+
+test('a note URL cannot leave the current site to open a page from another site', (t) => {
+  const { resolve } = siteFixture(t);
+  assert.equal(resolve('/..%2Fother-site/pages/topic/note/'), undefined);
 });
 
 test('resolves raw notes, linked attachments, and search files to files on disk', (t) => {

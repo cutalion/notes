@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import test, { after, before } from 'node:test';
 import { promisify } from 'node:util';
 
@@ -903,25 +906,81 @@ test('note actions copy raw Markdown and the project-relative file path', async 
   await context.close();
 });
 
+async function search(page, query) {
+  return page.evaluate(async (value) => {
+    const pagefind = await import('/pagefind/pagefind.js');
+    await pagefind.init();
+    const response = await pagefind.search(value);
+    return Promise.all(response.results.slice(0, 10).map(async (result) => {
+      const data = await result.data();
+      return { title: data.meta.title, url: data.url };
+    }));
+  }, query);
+}
+
+test('servers for different folders keep their own notes, sidebar and search results', { timeout: 300_000 }, async (t) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-serve-'));
+  const repo = path.join(temporary, 'repo');
+  const servers = [];
+  t.after(async () => {
+    for (const server of servers) {
+      if (server.exitCode !== null || server.signalCode !== null) continue;
+      const stopped = once(server, 'exit');
+      server.kill('SIGTERM');
+      await stopped;
+    }
+    fs.rmSync(temporary, { recursive: true, force: true });
+  });
+  fs.mkdirSync(repo);
+  fs.copyFileSync(path.join(fixtureRoot, 'notes.config.mjs'), path.join(repo, 'notes.config.mjs'));
+
+  async function serve(dir, title) {
+    const root = path.join(repo, dir);
+    fs.mkdirSync(root, { recursive: true });
+    const source = `# ${title}\n\nOrchard inventory.\n`;
+    fs.writeFileSync(path.join(root, 'shared.md'), source);
+    fs.writeFileSync(path.join(root, `${title}.md`), `# About ${title}\n`);
+    const args = [path.join(packageRoot, 'bin', 'notes.mjs'), 'serve', dir, '--out', '../output', '--port', '0'];
+    const server = spawn(process.execPath, args, { cwd: repo, stdio: ['ignore', 'pipe', 'inherit'] });
+    servers.push(server);
+    for await (const line of createInterface({ input: server.stdout })) {
+      const url = line.match(/Built site: (http:\/\/\S+)/)?.[1];
+      if (url) return { url, title, source };
+    }
+    throw new Error(`The server for ${dir} exited before it was ready`);
+  }
+
+  // The first server must still serve its own pages after the other two have built theirs.
+  const sites = [
+    await serve('docs/foo', 'Apricot'),
+    await serve('docs/bar', 'Pear'),
+    await serve('docs-foo', 'Plum'),
+  ];
+  for (const { url, title, source } of sites) {
+    const page = await browser.newPage();
+    await page.goto(`${url}shared/`);
+    assert.equal(await page.title(), `${title} | Fixture Notes`);
+    const raw = await page.request.get(`${url}shared.md`);
+    assert.equal(await raw.text(), source);
+    const paths = await page.locator('a[data-note-path]').evaluateAll((links) => links.map((link) => link.dataset.notePath));
+    assert.deepEqual(paths.sort(), [`${title}.md`, 'shared.md']);
+    assert.deepEqual(await search(page, 'orchard inventory'), [{ title, url: '/shared/' }]);
+    for (const other of sites) {
+      const status = other.title === title ? 200 : 404;
+      assert.equal((await page.request.get(`${url}${other.title}/`)).status(), status);
+      assert.equal((await page.request.get(`${url}${other.title}.md`)).status(), status);
+    }
+    await page.close();
+  }
+});
+
 test('Pagefind returns title and body matches but excludes source pages', async () => {
   const page = await browser.newPage();
   await page.goto(baseUrl);
 
-  async function search(query) {
-    return page.evaluate(async (value) => {
-      const pagefind = await import('/pagefind/pagefind.js');
-      await pagefind.init();
-      const response = await pagefind.search(value);
-      return Promise.all(response.results.slice(0, 10).map(async (result) => {
-        const data = await result.data();
-        return { title: data.meta.title, url: data.url };
-      }));
-    }, query);
-  }
-
-  const titleResults = await search('Shop models overview');
+  const titleResults = await search(page, 'Shop models overview');
   assert.ok(titleResults.some((result) => result.title === 'Shop models overview'));
-  const bodyResults = await search('wallet_address populated');
+  const bodyResults = await search(page, 'wallet_address populated');
   assert.ok(bodyResults.some((result) => result.url === '/topups/notes/'));
   assert.ok([...titleResults, ...bodyResults].every((result) => !result.url.startsWith('/source/')));
   await page.close();

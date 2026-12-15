@@ -4,10 +4,11 @@ import test from 'node:test';
 import { resolveOptions } from '../../scripts/options.mjs';
 
 test('a repository without a config file gets useful defaults', () => {
-  assert.deepEqual(resolveOptions({ repoRoot: '/work/shop-api' }), {
+  const { site, ...options } = resolveOptions({ repoRoot: '/work/shop-api' });
+  assert.match(site, /^\/work\/shop-api\/\.notes\/sites\/docs-[a-f0-9]+$/);
+  assert.deepEqual(options, {
     dir: '/work/shop-api/docs',
     out: '/work/shop-api/.notes',
-    site: '/work/shop-api/.notes/sites/docs',
     title: 'shop-api Notes',
     description: 'Notes of shop-api',
     port: 4321,
@@ -38,10 +39,16 @@ test('broken links fail the build only when the config file or the command line 
   assert.equal(resolveOptions({ repoRoot, env: { NOTES_STRICT: '1' } }).strict, true);
 });
 
-test('each notes folder gets its own folder for pages and caches', () => {
+test('different notes folders keep separate sites even when their names look the same on disk', () => {
   const site = (dir) => resolveOptions({ repoRoot: '/work/shop-api', env: { NOTES_DIR: dir } }).site;
+  const folders = ['docs/foo', 'docs/bar', 'docs-foo', 'docs foo', 'docs/один', 'docs/два', '.', 'root', '../handbook', 'up-handbook'];
 
-  assert.equal(site('team/docs'), '/work/shop-api/.notes/sites/team-docs');
-  assert.equal(site('.'), '/work/shop-api/.notes/sites/root');
-  assert.equal(site('../handbook'), '/work/shop-api/.notes/sites/up-handbook');
+  assert.equal(new Set(folders.map(site)).size, folders.length);
+  assert.equal(site('docs/foo'), site('./docs/bar/../foo/'));
+  assert.equal(site('docs/foo'), site('/work/shop-api/docs/foo'));
+});
+
+test('two repositories can use the same output folder for their docs', () => {
+  const site = (repoRoot) => resolveOptions({ repoRoot, env: { NOTES_OUT: '/work/cache' } }).site;
+  assert.notEqual(site('/work/shop-api'), site('/work/shop-web'));
 });

@@ -32,7 +32,7 @@ notes serve          # build, then serve the result without watching
 
 Each command takes the notes folder as an optional argument, for example `notes dev handbook`. Without it, the notes are read from `docs`.
 
-`notes dev` prints the address of the site, `http://127.0.0.1:4321/` by default. When that port is busy and you did not ask for a port, it takes the next free one, so two repositories can serve their notes side by side.
+`notes dev` and `notes serve` print the address of the site, `http://127.0.0.1:4321/` by default. When that port is busy and you did not ask for a port, the server takes the next free one. You can run `notes serve docs/foo` and `notes serve docs/bar` in separate terminals. Each site has its own pages, sidebar, and search results, even when both folders contain a file with the same name.
 
 When you add, edit, or delete a note, open tabs for that site reload automatically once the pages, sidebar, and search index are ready.
 
@@ -140,7 +140,7 @@ A plain path is a label. Use `# [path](target)` to add a link to a file relative
 
 ## What it writes
 
-Everything goes to the output folder, `.notes` by default: the page shell, the rendered pages, the caches, and the search index. The folder ignores itself in git, so your `.gitignore` stays as it is. Each notes folder has its own pages, caches, and search index in `sites/<folder>` there, so two folders of one repository can be served at the same time. You can delete the output folder at any time. The next run builds it again.
+Everything goes to the output folder, `.notes` by default. Sites share the page shell. Each notes folder keeps its pages, caches, and search index in `sites/<folder>-<hash>`. The hash distinguishes paths such as `docs/foo` and `docs-foo`. The output folder ignores itself in git, so your `.gitignore` stays as it is. You can delete the output folder at any time. The next run builds it again.
 
 The first run, and the first run after an update of `notes`, builds the page shell with Astro. That takes about five seconds and about 800MB of memory. After that, Astro does not run: `notes dev` starts in a few seconds, stays under 200MB, and shows a changed note in about a second.
 
