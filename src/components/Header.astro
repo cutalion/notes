@@ -72,26 +72,60 @@ const { hasSidebar } = Astro.locals.starlightRoute;
 
 <script>
   const search = document.querySelector<HTMLElement>('#starlight__search');
+  const resultLink = '.pagefind-ui__result-link[href]';
+
+  // Pagefind keeps the previous results on screen while it debounces a new query.
+  let previousResults: Element | null = null;
+  search?.addEventListener('input', () => {
+    previousResults = search.querySelector('.pagefind-ui__results');
+  });
+
+  // Load more can disappear after activation. Keep keyboard focus in the list
+  // once Pagefind replaces the first new placeholder with a link.
+  search?.addEventListener('click', (event) => {
+    const button = event.target;
+    if (event.detail !== 0 || !(button instanceof HTMLButtonElement) ||
+        !button.matches('.pagefind-ui__button')) return;
+    const results = search.querySelector('.pagefind-ui__results');
+    if (!results) return;
+
+    const count = results.childElementCount;
+    const observer = new MutationObserver(() => {
+      const first = results.children[count]?.querySelector<HTMLAnchorElement>(resultLink);
+      if (!first) return;
+      observer.disconnect();
+      if (document.activeElement === button || document.activeElement === document.body) first.focus();
+    });
+    observer.observe(results, { childList: true, subtree: true });
+  }, { capture: true });
+
+  // Pagefind cancels Enter on the input itself, so handle it during capture.
   search?.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey ||
         event.metaKey || event.shiftKey) return;
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return;
 
-    // Focus the note links so Enter follows the link and Starlight shows its focus state.
     const input = search.querySelector<HTMLInputElement>('.pagefind-ui__search-input');
-    const results = [...search.querySelectorAll<HTMLAnchorElement>(
-      '.pagefind-ui__result-inner > .pagefind-ui__result-title > .pagefind-ui__result-link[href]',
-    )];
-    if (!input || !results.length) return;
+    const results = search.querySelector('.pagefind-ui__results');
+    if (!input || !results || results === previousResults) return;
 
-    const index = results.findIndex((link) => link === event.target);
-    const down = event.key === 'ArrowDown';
-    if (index === -1 && (event.target !== input || !down)) return;
+    if (event.key === 'Enter') {
+      if (event.target === input) {
+        event.preventDefault();
+        results.firstElementChild?.querySelector<HTMLAnchorElement>(resultLink)?.click();
+      }
+      return;
+    }
+
+    const items = [input, ...search.querySelectorAll<HTMLElement>(
+      `${resultLink}, .pagefind-ui__button:enabled`,
+    )];
+    const index = items.findIndex((item) => item === event.target);
+    if (index < 0 || (index === 0 && event.key === 'ArrowUp')) return;
 
     event.preventDefault();
-    const next = index + (down ? 1 : -1);
-    (next === -1 ? input : results[next])?.focus();
-  });
+    items[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  }, { capture: true });
 
   // The inline script in `Head.astro` has already put the stored state on the root element.
   const root = document.documentElement;

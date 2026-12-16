@@ -176,6 +176,11 @@
   letter-spacing: -0.01em;
 }
 
+/* Starlight already outlines the whole row when its link has focus. */
+site-search .pagefind-ui__result-link:focus-visible {
+  outline: none;
+}
+
 site-search button[data-open-modal] {
   height: var(--notes-control-height);
 }

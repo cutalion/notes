@@ -986,27 +986,82 @@ test('Pagefind returns title and body matches but excludes source pages', async 
   await page.close();
 });
 
-test('arrow keys select search notes and Enter opens the focused note', async () => {
-  const page = await browser.newPage();
+async function openSearch(page, query) {
   await page.goto(baseUrl);
   await page.locator('site-search button[data-open-modal]').click();
-
   const input = page.locator('.pagefind-ui__search-input');
-  await input.fill('order');
-  const notes = page.locator('.pagefind-ui__result-inner > .pagefind-ui__result-title a');
-  await notes.nth(1).waitFor();
+  await input.fill(query);
+  await page.locator('.pagefind-ui__result:first-child a').first().waitFor();
+  return input;
+}
 
-  await page.keyboard.press('ArrowDown');
-  assert.equal(await notes.nth(0).evaluate((link) => link === document.activeElement), true);
-  await page.keyboard.press('ArrowUp');
-  assert.equal(await input.evaluate((field) => field === document.activeElement), true);
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
-  const second = notes.nth(1);
-  assert.equal(await second.evaluate((link) => link === document.activeElement), true);
-  const destination = await second.evaluate((link) => link.href);
+test('Enter in the search field opens the first note', async () => {
+  const page = await browser.newPage();
+  await openSearch(page, 'order');
+  const first = page.locator('.pagefind-ui__result-link').first();
+  const destination = await first.evaluate((link) => link.href);
   await Promise.all([page.waitForURL(destination), page.keyboard.press('Enter')]);
   assert.equal(await page.locator('site-search dialog').isVisible(), false);
+  await page.close();
+});
+
+test('Enter never opens the previous results while the query changes', async () => {
+  const page = await browser.newPage();
+  const input = await openSearch(page, 'order');
+  await input.fill('unmatchedquery987654');
+  await page.keyboard.press('Enter');
+  await page.locator('.pagefind-ui__results:empty').waitFor({ state: 'attached' });
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('site-search dialog').isVisible(), true);
+  assert.equal(page.url(), baseUrl + '/');
+  await page.close();
+});
+
+test('arrow keys reach sections within a single note and only the focused row has a ring', async () => {
+  const page = await browser.newPage();
+  const input = await openSearch(page, 'reservation');
+  const links = page.locator('.pagefind-ui__result-link');
+  const section = page.locator('.pagefind-ui__result-nested a').first();
+  await section.waitFor();
+
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    for (const link of [links.first(), section]) {
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await link.evaluate((link) => {
+        const row = link.closest('.pagefind-ui__result-nested') ?? link.parentElement;
+        return [link === document.activeElement, getComputedStyle(link).outlineStyle, getComputedStyle(row).outlineStyle];
+      }), [true, 'none', 'solid']);
+    }
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await input.evaluate((field) => field === document.activeElement), true);
+  }
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const destination = await section.evaluate((link) => link.href);
+  await Promise.all([page.waitForURL(destination), page.keyboard.press('Enter')]);
+  await page.close();
+});
+
+test('arrow keys traverse all search results and Enter loads more', async () => {
+  const page = await browser.newPage();
+  await openSearch(page, 'payment');
+  const more = page.locator('.pagefind-ui__button');
+  await more.waitFor();
+  await page.locator('.pagefind-ui__loading').first().waitFor({ state: 'detached' });
+  const notes = page.locator('.pagefind-ui__result');
+  const count = await notes.count();
+  const links = await page.locator('.pagefind-ui__result-link').all();
+  for (const item of [...links, more]) {
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await item.evaluate((item) => item === document.activeElement), true);
+  }
+  await page.keyboard.press('Enter');
+  const firstNew = notes.nth(count).locator('a').first();
+  await firstNew.waitFor();
+  assert.equal(await firstNew.evaluate((link) => link === document.activeElement), true);
   await page.close();
 });
 
