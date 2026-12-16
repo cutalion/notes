@@ -71,6 +71,28 @@ const { hasSidebar } = Astro.locals.starlightRoute;
 </div>
 
 <script>
+  const search = document.querySelector<HTMLElement>('#starlight__search');
+  search?.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey ||
+        event.metaKey || event.shiftKey) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+
+    // Focus the note links so Enter follows the link and Starlight shows its focus state.
+    const input = search.querySelector<HTMLInputElement>('.pagefind-ui__search-input');
+    const results = [...search.querySelectorAll<HTMLAnchorElement>(
+      '.pagefind-ui__result-inner > .pagefind-ui__result-title > .pagefind-ui__result-link[href]',
+    )];
+    if (!input || !results.length) return;
+
+    const index = results.findIndex((link) => link === event.target);
+    const down = event.key === 'ArrowDown';
+    if (index === -1 && (event.target !== input || !down)) return;
+
+    event.preventDefault();
+    const next = index + (down ? 1 : -1);
+    (next === -1 ? input : results[next])?.focus();
+  });
+
   // The inline script in `Head.astro` has already put the stored state on the root element.
   const root = document.documentElement;
   const canHover = window.matchMedia('(hover: hover)');

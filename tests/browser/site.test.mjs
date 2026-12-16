@@ -986,6 +986,30 @@ test('Pagefind returns title and body matches but excludes source pages', async 
   await page.close();
 });
 
+test('arrow keys select search notes and Enter opens the focused note', async () => {
+  const page = await browser.newPage();
+  await page.goto(baseUrl);
+  await page.locator('site-search button[data-open-modal]').click();
+
+  const input = page.locator('.pagefind-ui__search-input');
+  await input.fill('order');
+  const notes = page.locator('.pagefind-ui__result-inner > .pagefind-ui__result-title a');
+  await notes.nth(1).waitFor();
+
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await notes.nth(0).evaluate((link) => link === document.activeElement), true);
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await input.evaluate((field) => field === document.activeElement), true);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const second = notes.nth(1);
+  assert.equal(await second.evaluate((link) => link === document.activeElement), true);
+  const destination = await second.evaluate((link) => link.href);
+  await Promise.all([page.waitForURL(destination), page.keyboard.press('Enter')]);
+  assert.equal(await page.locator('site-search dialog').isVisible(), false);
+  await page.close();
+});
+
 test('the search shortcut works in a keyboard layout without the letter k', async () => {
   const page = await browser.newPage();
   await page.goto(baseUrl);
