@@ -83,6 +83,23 @@ A file or folder whose name starts with `_` or `.` is not part of the site. Use 
 
 Notes support tables, task lists, fenced code with highlighting, callouts such as `:::note` and `:::caution`, and `mermaid` code fences for diagrams.
 
+### Move entities in an ER diagram
+
+In a Mermaid `erDiagram`, drag a box or focus it and use the arrow keys. Hold Shift for larger steps. The lines follow the box. When zoomed in, drag the background to pan.
+
+The browser remembers the positions for each version of the diagram in this note. Click **Reset layout** (the circular arrow) to restore the automatic layout. **1:1** resets pan and zoom separately. Copy gives you the original Mermaid code with its title.
+
+To try the [banking profiles example](tests/fixture/docs/guide/banking-profiles.md), run these commands from a checkout with dependencies installed.
+
+```sh
+cd tests/fixture
+node ../../bin/notes.mjs serve
+```
+
+Open **Banking profiles** under **guide**. Try moving **User** and follow the two lines to **BridgeProfile** in the [diagram](.github/screenshots/banking-profiles.png).
+
+This demo uses JointJS for plain ER diagrams and supports `stroke` and `stroke-width` on entities. Diagrams with groups or other entity styles use the standard Mermaid renderer.
+
 ## Link notes and files
 
 Link another note by its relative path and keep the `.md` extension: `[Refund flow](payments/refunds.md#timeline)`. The link then also works for a person or a tool that reads the Markdown file.

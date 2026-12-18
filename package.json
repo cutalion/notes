@@ -27,9 +27,11 @@
   "dependencies": {
     "@astrojs/markdown-remark": "7.2.4",
     "@astrojs/starlight": "0.41.10",
+    "@joint/core": "4.3.5",
     "@mermaid-js/layout-elk": "0.2.3",
     "astro": "7.2.9",
     "chokidar": "4.0.3",
+    "elkjs": "0.9.3",
     "esbuild": "0.28.2",
     "mdast-util-from-markdown": "2.0.3",
     "mermaid": "11.17.2",

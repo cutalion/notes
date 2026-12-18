@@ -1230,6 +1230,38 @@ pre.mermaid svg {
   max-width: none !important;
 }
 
+/* ELK includes space for the outermost connections in the drawing itself. */
+.mermaid-block pre.mermaid[data-notes-er] {
+  padding: 0;
+  user-select: none;
+}
+
+.mermaid-block:not([data-fit-width]) .joint-paper {
+  max-width: var(--notes-er-width);
+}
+
+pre.mermaid .joint-paper > svg {
+  margin: 0;
+}
+
+pre.mermaid .joint-link {
+  pointer-events: none;
+}
+
+pre.mermaid .joint-element {
+  cursor: grab;
+  touch-action: none;
+}
+
+pre.mermaid .joint-element:active {
+  cursor: grabbing;
+}
+
+pre.mermaid .joint-element:focus-visible {
+  outline: 2px solid var(--notes-color-accent);
+  outline-offset: calc(var(--notes-space-1) / 2);
+}
+
 .mermaid-block[data-fit-width] .mermaid-viewport:not(.is-zoomed) {
   touch-action: pan-y pinch-zoom;
 }
@@ -1290,7 +1322,7 @@ pre.mermaid svg :is(.flowchart-link, .transition, .relation, .messageLine0, .mes
   stroke: var(--notes-diagram-line) !important;
 }
 
-pre.mermaid svg :is(.marker, .arrowheadPath, [id$='barbEnd'], marker path) {
+pre.mermaid:where(:not([data-notes-er])) svg :is(.marker, .arrowheadPath, [id$='barbEnd'], marker path) {
   fill: var(--notes-diagram-line) !important;
   stroke: var(--notes-diagram-line) !important;
 }
@@ -1308,7 +1340,7 @@ pre.mermaid svg :is(.nodeLabel, .label, .cluster-label) {
   color: var(--notes-color-ink);
 }
 
-pre.mermaid svg :is(text, .messageText, .loopText, .noteText) {
+pre.mermaid:where(:not([data-notes-er])) svg :is(text, .messageText, .loopText, .noteText) {
   fill: var(--notes-color-ink) !important;
   stroke: none !important;
 }

@@ -360,6 +360,18 @@ An item of a plan often holds several thoughts under one number. Each starts on 
 | `shipped` | The first carrier scan | `refunded` |
 | `refunded` | The last refund that completes the captured amount | none |
 
+One order can have several payments. Each refund belongs to a single payment.
+
+```mermaid
+---
+title: Orders, payments, and refunds
+---
+erDiagram
+  direction LR
+  ORDER ||--o{ PAYMENT : receives
+  PAYMENT ||..o{ REFUND : returns
+```
+
 ### A long command
 
 The line below does not fit the column, so the block scrolls sideways and the page does not.

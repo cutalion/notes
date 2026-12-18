@@ -118,6 +118,159 @@ test('representative Markdown renders without remote assets', async () => {
   await page.close();
 });
 
+async function dragEntity(page, entity, dx, dy) {
+  await entity.scrollIntoViewIfNeeded();
+  const box = await entity.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 8 });
+  await page.mouse.up();
+  const moved = await entity.boundingBox();
+  assert.ok(Math.abs(moved.x - box.x - dx) < 2 && Math.abs(moved.y - box.y - dy) < 2, JSON.stringify({ box, dx, dy, moved }));
+}
+
+test('dragging a banking entity keeps both Bridge relationships, remembers the layout and leaves the source intact', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, colorScheme: 'dark' });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText(text) { window.copied = text; } } });
+  });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  const diagram = page.locator('pre[data-notes-er]');
+  const user = diagram.locator('[data-entity="USER"]');
+  const banking = diagram.locator('[data-entity="BANKING_PROFILE"]');
+  const links = diagram.locator('.joint-link');
+  const paths = () => links.locator('[joint-selector="line"]').evaluateAll((lines) => lines.map((line) => line.getAttribute('d')));
+  await user.waitFor();
+  assert.equal(await diagram.locator('.joint-element').count(), 7);
+  assert.equal(await diagram.locator('rect[stroke="#d97706"][stroke-width="3"]').count(), 5);
+  assert.equal(await links.count(), 10);
+  assert.equal(await diagram.locator('.joint-link [marker-start][marker-end]').count(), 10);
+  assert.match(await user.textContent(), /person who signs in/);
+  assert.match(await banking.textContent(), /unique with provider/);
+  assert.match(await diagram.locator('[data-entity="BRIDGE_PROFILE"]').textContent(), /banking_profile_id/);
+  const initial = await paths();
+  const start = await user.getAttribute('transform');
+  const stationary = await banking.getAttribute('transform');
+  await dragEntity(page, user, 100, -45);
+  const moved = await user.getAttribute('transform');
+  assert.notEqual(moved, start);
+  assert.equal(await banking.getAttribute('transform'), stationary);
+  const changed = await paths();
+  assert.equal(changed.filter((path, i) => path !== initial[i]).length, 4);
+  // The personal profile and the profiles through the banking membership have distinct paths and ends.
+  const parallel = links.filter({ hasText: /personal profile|bridge_profiles/ });
+  const ends = await parallel.locator('[joint-selector="line"]').evaluateAll((lines) =>
+    lines.map((line) => [line.getAttribute('d'), line.getAttribute('marker-end')]));
+  assert.equal(ends.length, 2);
+  assert.notEqual(ends[0][0], ends[1][0]);
+  assert.notEqual(ends[0][1], ends[1][1]);
+  const collisions = await diagram.evaluate((element) => {
+    const boxes = [...element.querySelectorAll('.joint-element')].map((box) => box.getBoundingClientRect());
+    return [...element.querySelectorAll('.joint-link text')].filter((label) => {
+      const rect = label.getBoundingClientRect();
+      return boxes.some((box) => rect.right > box.left && rect.left < box.right && rect.bottom > box.top && rect.top < box.bottom);
+    }).map((label) => label.textContent);
+  });
+  assert.deepEqual(collisions, []);
+
+  const dark = await user.locator('rect').evaluate((rect) => getComputedStyle(rect).fill);
+  await page.locator('starlight-theme-select select').first().selectOption('light');
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  assert.notEqual(await user.locator('rect').evaluate((rect) => getComputedStyle(rect).fill), dark);
+  assert.equal(await user.getAttribute('transform'), moved);
+  await page.locator('.mermaid-fold').click();
+  await page.reload();
+  await page.locator('.mermaid-fold[aria-expanded="false"]').click();
+  await user.waitFor();
+  assert.equal(await user.getAttribute('transform'), moved);
+  assert.deepEqual(await paths(), changed);
+  await page.getByRole('button', { name: 'Copy the source of the diagram' }).click();
+  const note = fs.readFileSync(path.join(fixtureRoot, 'docs/guide/banking-profiles.md'), 'utf8');
+  assert.equal(await page.evaluate(() => window.copied), note.slice(note.indexOf('```mermaid')).trim());
+  await page.getByRole('button', { name: 'Reset layout' }).click();
+  assert.equal(await user.getAttribute('transform'), start);
+  assert.deepEqual(await paths(), initial);
+  await page.reload();
+  await user.waitFor();
+  assert.equal(await user.getAttribute('transform'), start);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('in full screen the whole ER diagram fits and a zoomed entity moves separately from the background', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  const pane = page.locator('.mermaid-pane');
+  const entity = page.locator('[data-entity="BANKING_PROFILE"]');
+  await page.getByRole('button', { name: 'Toggle full screen' }).click();
+  await page.waitForFunction(() => document.fullscreenElement && !document.fullscreenElement.hasAttribute('data-wide'));
+  await pane.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
+  const clipped = await page.locator('.joint-element').evaluateAll((boxes) => boxes.filter((box) => {
+    const rect = box.getBoundingClientRect();
+    return rect.top < 0 || rect.bottom > innerHeight || rect.left < 0 || rect.right > innerWidth;
+  }).map((box) => [box.dataset.entity, box.getBoundingClientRect()]));
+  assert.deepEqual(clipped, []);
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await pane.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
+  const zoomed = await pane.evaluate((element) => element.style.transform);
+  await dragEntity(page, entity, -35, 20);
+  assert.equal(await pane.evaluate((element) => element.style.transform), zoomed);
+  const moved = await entity.getAttribute('transform');
+  await page.mouse.move(50, 120);
+  await page.mouse.down();
+  await page.mouse.move(130, 170, { steps: 5 });
+  await page.mouse.up();
+  assert.notEqual(await pane.evaluate((element) => element.style.transform), zoomed);
+  assert.equal(await entity.getAttribute('transform'), moved);
+  await page.getByRole('button', { name: 'Reset pan and zoom' }).click();
+  assert.equal(await entity.getAttribute('transform'), moved);
+  await entity.press('ArrowRight');
+  assert.notEqual(await entity.getAttribute('transform'), moved);
+  await page.close();
+});
+
+test('dropping an entity on another relationship reroutes the line around the box', async () => {
+  const page = await browser.newPage({ viewport: { width: 1640, height: 1660 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  const country = page.locator('[data-entity="COUNTRY"]');
+  const relation = page.locator('.joint-link').filter({ hasText: 'personal profile' });
+  await country.waitFor();
+  await country.scrollIntoViewIfNeeded();
+  const box = await country.boundingBox();
+  const label = await relation.locator('text').boundingBox();
+  await dragEntity(page, country, label.x - box.x + label.width / 2 - box.width * 0.65,
+    label.y - box.y + (label.height - box.height) / 2);
+  // Neither the displaced line nor the one that now doubles back to Business may cut through a table.
+  const crossings = await page.locator('.joint-link [joint-selector="line"]').evaluateAll((lines) => {
+    const boxes = [...document.querySelectorAll('.joint-element rect')].map((box) => box.getBoundingClientRect());
+    return lines.filter((line) => {
+      const matrix = line.getScreenCTM();
+      const length = line.getTotalLength();
+      for (let i = 4; i < length - 4; i += 5) {
+        const { x, y } = line.getPointAtLength(i).matrixTransform(matrix);
+        if (boxes.some((box) => x > box.left + 1 && x < box.right - 1 && y > box.top + 1 && y < box.bottom - 1)) return true;
+      }
+      return false;
+    }).map((line) => line.closest('.joint-link').textContent);
+  });
+  assert.deepEqual(crossings, []);
+  await page.close();
+});
+
+test('an ER diagram still renders with Mermaid when the interactive layout cannot load', async () => {
+  const page = await browser.newPage();
+  await page.route('**/_astro/elk-worker*.js', (route) => route.abort());
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  await page.locator('.mermaid-viewport pre.mermaid > svg').waitFor();
+  assert.equal(await page.locator('.mermaid-viewport .node').count(), 7);
+  assert.equal(await page.getByRole('button', { name: 'Reset layout' }).count(), 0);
+  await page.close();
+});
+
 test('Fit width fills the diagram frame with smaller margins on narrow screens', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
   await page.goto(`${baseUrl}/guide/order-lifecycle/`);
