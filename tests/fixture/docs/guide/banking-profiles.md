@@ -3,7 +3,7 @@ title: Banking profiles
 description: Drag the entities to explore how a banking profile connects its holder to Bridge.
 ---
 
-Drag a box to move it. Zoom in and drag the background to pan. **Reset layout** restores the original positions.
+Drag **Business** a little to the right, then move **BusinessRelationship** between **User** and **Business**. The lines switch to the sides as the boxes line up. **Reset layout** restores the original positions.
 
 ```mermaid
 ---

@@ -118,7 +118,7 @@ test('representative Markdown renders without remote assets', async () => {
   await page.close();
 });
 
-async function dragEntity(page, entity, dx, dy) {
+async function dragEntity(page, entity, dx, dy, whileDragging) {
   await entity.scrollIntoViewIfNeeded();
   const box = await entity.boundingBox();
   const x = box.x + box.width / 2;
@@ -126,9 +126,23 @@ async function dragEntity(page, entity, dx, dy) {
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x + dx, y + dy, { steps: 8 });
+  if (whileDragging) await whileDragging();
   await page.mouse.up();
   const moved = await entity.boundingBox();
   assert.ok(Math.abs(moved.x - box.x - dx) < 2 && Math.abs(moved.y - box.y - dy) < 2, JSON.stringify({ box, dx, dy, moved }));
+}
+
+async function checkVisibleLabels(page) {
+  const collisions = await page.locator('pre[data-notes-er]').evaluate((diagram) => {
+    const boxes = [...diagram.querySelectorAll('.joint-element')].map((box) => box.getBoundingClientRect());
+    return [...diagram.querySelectorAll('.joint-link text')].filter((label) => {
+      const rect = label.getBoundingClientRect();
+      const overlaps = boxes.some((box) => rect.right > box.left && rect.left < box.right && rect.bottom > box.top && rect.top < box.bottom);
+      boxes.push(rect);
+      return overlaps;
+    }).map((label) => label.textContent);
+  });
+  assert.deepEqual(collisions, []);
 }
 
 test('dragging a banking entity keeps both Bridge relationships, remembers the layout and leaves the source intact', async () => {
@@ -168,14 +182,7 @@ test('dragging a banking entity keeps both Bridge relationships, remembers the l
   assert.equal(ends.length, 2);
   assert.notEqual(ends[0][0], ends[1][0]);
   assert.notEqual(ends[0][1], ends[1][1]);
-  const collisions = await diagram.evaluate((element) => {
-    const boxes = [...element.querySelectorAll('.joint-element')].map((box) => box.getBoundingClientRect());
-    return [...element.querySelectorAll('.joint-link text')].filter((label) => {
-      const rect = label.getBoundingClientRect();
-      return boxes.some((box) => rect.right > box.left && rect.left < box.right && rect.bottom > box.top && rect.top < box.bottom);
-    }).map((label) => label.textContent);
-  });
-  assert.deepEqual(collisions, []);
+  await checkVisibleLabels(page);
 
   const dark = await user.locator('rect').evaluate((rect) => getComputedStyle(rect).fill);
   await page.locator('starlight-theme-select select').first().selectOption('light');
@@ -230,6 +237,112 @@ test('in full screen the whole ER diagram fits and a zoomed entity moves separat
   assert.equal(await entity.getAttribute('transform'), moved);
   await entity.press('ArrowRight');
   assert.notEqual(await entity.getAttribute('transform'), moved);
+  await page.close();
+});
+
+// The fixture has the same layout coordinates at every screen size.
+async function moveTable(page, name, x, y, whileDragging) {
+  const entity = page.locator(`[data-entity="${name}"]`);
+  const { dx, dy } = await entity.evaluate((element, { x, y }) => {
+    const target = new DOMPoint(x, y).matrixTransform(element.ownerSVGElement.getScreenCTM());
+    const rect = element.querySelector('rect').getBoundingClientRect();
+    return { dx: target.x - rect.x, dy: target.y - rect.y };
+  }, { x, y });
+  await dragEntity(page, entity, dx, dy, whileDragging);
+}
+
+async function checkStraightLink(page, label, from, to, side) {
+  const link = page.locator('.joint-link').filter({ hasText: label });
+  const geometry = await link.evaluate((element, { from, to, side }) => {
+    const line = element.querySelector('[joint-selector="line"]');
+    const matrix = line.getScreenCTM();
+    const length = line.getTotalLength();
+    const start = line.getPointAtLength(0).matrixTransform(matrix);
+    const end = line.getPointAtLength(length).matrixTransform(matrix);
+    const rect = (id) => document.querySelector(`[data-entity="${id}"] rect`).getBoundingClientRect();
+    const opposite = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[side];
+    const axis = ['top', 'bottom'].includes(side) ? 'y' : 'x';
+    const a = rect(from)[side];
+    const b = rect(to)[opposite];
+    return { start: start[axis], end: end[axis], a, b, length: length * matrix.a };
+  }, { from, to, side });
+  const { start, end, a, b, length } = geometry;
+  assert.ok(Math.abs(start - a) < 1 && Math.abs(end - b) < 1, JSON.stringify(geometry));
+  assert.ok(Math.abs(length - Math.abs(a - b)) < 1, JSON.stringify(geometry));
+}
+
+test('moving the relationship between User and Business gives it two straight side connections', async () => {
+  const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  const paths = page.locator('.joint-link [joint-selector="line"]');
+  await paths.first().waitFor();
+  const initial = await paths.evaluateAll((lines) => lines.map((line) => line.getAttribute('d')));
+  // The two narrow gaps are shorter than their labels and the tables differ in height.
+  const checkSides = async () => {
+    await checkStraightLink(page, 'creator = true', 'USER', 'BUSINESS_RELATIONSHIP', 'right');
+    await checkStraightLink(page, /^business_id$/, 'BUSINESS', 'BUSINESS_RELATIONSHIP', 'left');
+    await checkVisibleLabels(page);
+  };
+  await moveTable(page, 'BUSINESS', 656, 244);
+  await moveTable(page, 'BUSINESS_RELATIONSHIP', 372, 260, checkSides);
+  await checkSides();
+  await page.reload();
+  await checkSides();
+  await page.getByRole('button', { name: 'Reset layout' }).click();
+  assert.deepEqual(await paths.evaluateAll((lines) => lines.map((line) => line.getAttribute('d'))), initial);
+  await page.close();
+});
+
+test('moving Country below Business flips both ends and keeps the crow’s foot on Business', async () => {
+  const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  const label = 'country_alpha2';
+  const line = page.locator('.joint-link').filter({ hasText: label }).locator('[joint-selector="line"]');
+  const markers = () => line.evaluate((path) => [path.getAttribute('marker-start'), path.getAttribute('marker-end')]);
+  const original = await markers();
+  await checkStraightLink(page, label, 'COUNTRY', 'BUSINESS', 'bottom');
+  await moveTable(page, 'COUNTRY', 635, 390);
+  await checkStraightLink(page, label, 'COUNTRY', 'BUSINESS', 'top');
+  await checkVisibleLabels(page);
+  assert.deepEqual(await markers(), original);
+  await moveTable(page, 'COUNTRY', 675, 70);
+  await checkStraightLink(page, label, 'COUNTRY', 'BUSINESS', 'bottom');
+  await page.close();
+});
+
+test('the two User relationships keep separate ends and labels as the gap to BridgeProfile narrows', async () => {
+  const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  await moveTable(page, 'USER', 860, 810);
+  const parallel = page.locator('.joint-link').filter({ hasText: /personal profile|bridge_profiles/ });
+  const points = await parallel.locator('[joint-selector="line"]').evaluateAll((lines) => lines.map((line) =>
+    [0, line.getTotalLength()].map((offset) => {
+      const { x, y } = line.getPointAtLength(offset);
+      return { x, y };
+    })));
+  assert.equal(points.length, 2);
+  for (const i of [0, 1]) {
+    const [a, b] = points.map((ends) => ends[i]);
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 15, JSON.stringify(points));
+  }
+  await checkVisibleLabels(page);
+  await moveTable(page, 'USER', 140, 816);
+  await checkStraightLink(page, 'personal profile', 'USER', 'BRIDGE_PROFILE', 'bottom');
+  await checkStraightLink(page, 'bridge_profiles', 'USER', 'BRIDGE_PROFILE', 'bottom');
+  await checkVisibleLabels(page);
+  await page.close();
+});
+
+test('a detour to the far corner stays inside the ER diagram', async () => {
+  const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  await moveTable(page, 'BRIDGE_CUSTOMER', 16, 12);
+  const diagram = page.locator('pre[data-notes-er]');
+  const bounds = await diagram.locator('svg').boundingBox();
+  const link = diagram.locator('.joint-link').filter({ hasText: 'bridge_profile_id' });
+  const line = await link.locator('[joint-selector="line"]').boundingBox();
+  assert.ok(line.x >= bounds.x && line.y >= bounds.y);
+  assert.ok(line.x + line.width <= bounds.x + bounds.width && line.y + line.height <= bounds.y + bounds.height);
   await page.close();
 });
 

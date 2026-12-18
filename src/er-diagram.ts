@@ -1,7 +1,8 @@
 import { dia, g, shapes } from '@joint/core';
-import ELK, { type ElkPoint, type ElkNode, type ElkEdgeSection } from 'elkjs/lib/elk-api.js';
+import ELK, { type ElkPoint, type ElkNode } from 'elkjs/lib/elk-api.js';
 import workerUrl from 'elkjs/lib/elk-worker.min.js?url';
 import type { EntityNode } from 'mermaid/dist/diagrams/er/erTypes.js';
+import { detourRouter, endpoint, labelOffset, route } from './er-routing';
 
 interface Relationship {
   id: string;
@@ -113,49 +114,68 @@ function edgeLabel(label: string) {
   };
 }
 
-function marker(kind: string) {
+function marker(kind: string, scale: number, target = false) {
   const count = kind.endsWith('_more') ? 'M 1 -7 L 13 0 L 1 7 M 1 0 H 13' : 'M 7 -7 V 7';
   const minimum = kind.startsWith('zero_') ? 'M 13 0 a 5 5 0 1 0 10 0 a 5 5 0 1 0 -10 0' : 'M 14 -7 V 7';
-  return { type: 'path', d: `${count} ${minimum}`, fill: 'var(--notes-color-panel)', 'stroke-width': 1.6 };
+  const transform = `${target ? 'rotate(180) ' : ''}scale(${scale})`;
+  return { type: 'path', d: `${count} ${minimum}`, transform, fill: 'var(--notes-color-panel)', 'stroke-width': Math.min(2.4, 1.6 / scale) };
 }
 
-// ELK assigns a different point on the box to each relationship, including parallel links.
-function endpoint(node: ElkNode, point: ElkPoint) {
-  const args = { dx: point.x - node.x!, dy: point.y - node.y!, useModelGeometry: true };
-  return { id: node.id, anchor: { name: 'topLeft', args }, connectionPoint: { name: 'anchor' } };
+const markerLength = (kind: string) => kind.startsWith('zero_') ? 23 : 14;
+
+function markers(edge: Relationship, scale = 1) {
+  return { sourceMarker: marker(edge.arrowTypeStart, scale), targetMarker: marker(edge.arrowTypeEnd, scale, true) };
+}
+
+interface Connection {
+  link: dia.Link;
+  edge: Relationship;
+  scale: number;
+  rerouted: boolean;
 }
 
 // A new route can put the old label under a table. Prefer a free stretch of the same line,
 // then a spot beside it. A crossing with another line is better than hiding the label.
-function positionLabels(links: dia.Link[], paper: dia.Paper, boxes: dia.Element[], page: g.Rect) {
-  const occupied = boxes.map((box) => box.getBBox().inflate(12));
-  const paths = links.map((link) => {
+function positionLabels(connections: Connection[], paper: dia.Paper, boxes: dia.Element[], page: g.Rect) {
+  const occupied = boxes.map((box) => box.getBBox().inflate(4));
+  const paths = connections.map(({ link, edge, scale }) => {
     const view = link.findView(paper);
+    const start = Math.max(1, markerLength(edge.arrowTypeStart) * scale - 6);
+    const end = Math.max(1, markerLength(edge.arrowTypeEnd) * scale - 6);
+    occupied.push(g.Rect.fromPointUnion(view.sourcePoint, view.getPointAtLength(start))!.inflate(8),
+      g.Rect.fromPointUnion(view.targetPoint, view.getPointAtLength(-end))!.inflate(8));
     return new g.Polyline([view.sourcePoint, ...view.route, view.targetPoint]);
   });
 
-  links.forEach((link, index) => {
+  connections.forEach(({ link, rerouted }, index) => {
     const label = link.label(0);
     if (!label?.size) return;
     const view = link.findView(paper);
     const { width: w, height: h } = label.size;
-    const candidates = [label.preferred, 0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9];
-    const offsets = [{ x: 0, y: 0 }, { x: w / 2, y: 0 }, { x: -w / 2, y: 0 }, { x: 0, y: h / 2 }, { x: 0, y: -h / 2 }];
+    const candidates = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9];
+    if (!rerouted) candidates.unshift(label.preferred);
+    const offsets = [
+      { x: 0, y: 0 }, { x: w / 2 + 10, y: 0 }, { x: -w / 2 - 10, y: 0 },
+      { x: 0, y: h / 2 + 10 }, { x: 0, y: -h / 2 - 10 },
+    ];
+    function place(rect: g.Rect, distance: number, offset: ElkPoint) {
+      occupied.push(rect);
+      link.label(0, { position: { distance, offset } });
+    }
     let fallback;
+    const points = candidates.map((distance) => ({ distance, point: view.getPointAtRatio(distance) }));
     for (const offset of offsets) {
-      for (const distance of candidates) {
-        const { x, y } = view.getPointAtRatio(distance);
+      for (const { distance, point: { x, y } } of points) {
         const rect = new g.Rect(x - w / 2 + offset.x, y - h / 2 + offset.y, w, h);
         if (!page.containsRect(rect) || occupied.some((area) => area.intersect(rect))) continue;
-        const place = () => {
-          occupied.push(rect);
-          link.label(0, { position: { distance, offset } });
-        };
-        if (!paths.some((path, i) => i !== index && g.intersection.polylineWithRect(path, rect))) return place();
-        fallback ??= place;
+        if (!paths.some((path, i) => i !== index && g.intersection.polylineWithRect(path, rect))) return place(rect, distance, offset);
+        fallback ??= () => place(rect, distance, offset);
       }
     }
-    fallback?.();
+    if (fallback) return fallback();
+    const mid = view.getPointAtRatio(0.5);
+    const offset = labelOffset(mid, w, h, occupied, page);
+    if (offset) place(new g.Rect(mid.x - w / 2 + offset.x, mid.y - h / 2 + offset.y, w, h), 0.5, offset);
   });
 }
 
@@ -190,6 +210,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
 
   const width = layout.width!;
   const height = layout.height!;
+  const page = new g.Rect(0, 0, width, height);
   const original = new Map(layout.children!.map((node) => [node.id, node]));
   const routes = new Map(layout.edges!.map((path) => [path.id, path]));
   const graph = new dia.Graph({}, { cellNamespace: shapes });
@@ -213,21 +234,24 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
   for (const box of boxes) place(box);
   graph.addCells(boxes);
 
-  const links = edges.map((edge) => {
+  // Retain the exact attachment points and bends for every untouched relationship and for reset.
+  const connections = edges.map((edge) => {
     const path = routes.get(edge.id)!;
-    const section = path.sections![0];
+    const { startPoint, endPoint, bendPoints = [] } = path.sections![0];
+    const automatic = {
+      source: endpoint(edge.start, graph.getCell(edge.start).getBBox(), startPoint),
+      target: endpoint(edge.end, graph.getCell(edge.end).getBBox(), endPoint),
+      vertices: bendPoints, router: { name: 'normal' },
+    };
     const label = path.labels?.[0];
     const link = new shapes.standard.Link({
-      id: edge.id, z: 0,
-      source: endpoint(original.get(edge.start)!, section.startPoint),
-      target: endpoint(original.get(edge.end)!, section.endPoint),
-      vertices: section.bendPoints ?? [],
+      id: edge.id, z: 0, ...automatic,
       connector: { name: 'rounded', args: { radius: 8 } },
       attrs: {
         line: {
           stroke: 'var(--notes-color-muted)', strokeWidth: 1.6,
           strokeDasharray: edge.pattern === 'dashed' ? '6 4' : 'none',
-          sourceMarker: marker(edge.arrowTypeStart), targetMarker: marker(edge.arrowTypeEnd),
+          ...markers(edge),
         },
       },
     });
@@ -243,55 +267,51 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
         },
       });
     }
-    return link;
+    const line = new g.Polyline([startPoint, ...bendPoints, endPoint]);
+    return { link, edge, automatic, line, startPoint, endPoint, scale: 1, rerouted: false };
   });
 
-  function initialPath(link: dia.Link): ElkEdgeSection {
-    return routes.get(String(link.id))!.sections![0];
-  }
-
-  // Keep the crow's feet perpendicular to the box even if a shorter route leaves sideways.
-  function reroute(link: dia.Link) {
-    const { startPoint, endPoint } = initialPath(link);
-    function side(id: string, point: ElkPoint) {
-      const node = original.get(id)!;
-      return new g.Rect(node.x, node.y, node.width, node.height).sideNearestToPoint(point);
-    }
-    const startDirections = [side(String(link.source().id), startPoint)];
-    const endDirections = [side(String(link.target().id), endPoint)];
-    // The default search can give up when a box moves past its neighbour and the line has to double back.
-    const args = { padding: 24, step: 16, maximumLoops: 6000, startDirections, endDirections };
-    link.set({ vertices: [], router: { name: 'manhattan', args } });
-  }
-  graph.on('change:position', (box: dia.Element) => {
-    for (const link of graph.getConnectedLinks(box)) {
-      if (link.router()?.name !== 'manhattan') reroute(link);
-    }
-  });
-
-  // A drop can also block a link between two other boxes. Keep the original bends wherever possible.
+  // A move can also block a link between two other boxes. Reserve unchanged
+  // endpoints first so that moving an entity and reloading give the same routes.
   function settle() {
+    const bounds = new Map(boxes.map((box) => [box.id, box.getBBox()]));
     const moved = boxes.filter((box) => {
       const node = original.get(String(box.id))!;
       const { x, y } = box.position();
       return x !== node.x || y !== node.y;
     });
-    for (const link of links) {
-      const { startPoint, endPoint, bendPoints = [] } = initialPath(link);
-      const line = new g.Polyline([startPoint, ...bendPoints, endPoint]);
-      const blocked = moved.some((box) => link.source().id === box.id || link.target().id === box.id ||
+    const used: ElkPoint[] = [];
+    const router = detourRouter(bounds.values(), page);
+    for (const connection of connections) {
+      const { edge, line, startPoint, endPoint } = connection;
+      const blocked = moved.some((box) => edge.start === box.id || edge.end === box.id ||
         g.intersection.polylineWithRect(line, box.getBBox().inflate(4)));
-      if (blocked) {
-        if (link.router()?.name === 'manhattan') link.findView(paper).update();
-        else reroute(link);
-      } else if (link.router()?.name === 'manhattan') {
-        link.set({ router: { name: 'normal' }, vertices: bendPoints });
+      if (!blocked) {
+        used.push(startPoint, endPoint);
+        if (connection.rerouted) connection.link.set(connection.automatic);
+      }
+      connection.rerouted = blocked;
+    }
+    for (const connection of connections) {
+      const { link, edge, rerouted } = connection;
+      let gap;
+      if (rerouted) {
+        gap = route(link, bounds, used, router);
+        const view = link.findView(paper);
+        used.push(view.sourcePoint, view.targetPoint);
+      }
+      // JointJS caches a marker definition for each size. A fixed set keeps it bounded during a drag.
+      const size = markerLength(edge.arrowTypeStart) + markerLength(edge.arrowTypeEnd);
+      const scale = gap ? [1, 0.75, 0.5, 0.375].find((s) => size * s + 3 <= gap) ?? 0.25 : 1;
+      if (connection.scale !== scale) {
+        link.attr({ line: markers(edge, scale) });
+        connection.scale = scale;
       }
     }
     if (moved.length) {
-      positionLabels(links, paper, boxes, new g.Rect(0, 0, width, height));
+      positionLabels(connections, paper, boxes, page);
     } else {
-      for (const link of links) {
+      for (const { link } of connections) {
         const label = link.label(0);
         if (label) link.label(0, { position: { distance: label.preferred, offset: 0 } });
       }
@@ -310,6 +330,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
       // Dragging still works when the browser blocks storage.
     }
   }
+  paper.on('element:pointermove', settle);
   paper.on('element:pointerup', save);
   for (const box of boxes) {
     const view = paper.findViewByModel(box);

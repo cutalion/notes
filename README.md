@@ -85,7 +85,7 @@ Notes support tables, task lists, fenced code with highlighting, callouts such a
 
 ### Move entities in an ER diagram
 
-In a Mermaid `erDiagram`, drag a box or focus it and use the arrow keys. Hold Shift for larger steps. The lines follow the box. When zoomed in, drag the background to pan.
+In a Mermaid `erDiagram`, drag a box or focus it and use the arrow keys. Hold Shift for larger steps. Connections switch sides as you move the box. Line up two boxes horizontally or vertically for a straight connection when the space between them is clear. When zoomed in, drag the background to pan.
 
 The browser remembers the positions for each version of the diagram in this note. Click **Reset layout** (the circular arrow) to restore the automatic layout. **1:1** resets pan and zoom separately. Copy gives you the original Mermaid code with its title.
 
@@ -96,7 +96,7 @@ cd tests/fixture
 node ../../bin/notes.mjs serve
 ```
 
-Open **Banking profiles** under **guide**. Try moving **User** and follow the two lines to **BridgeProfile** in the [diagram](.github/screenshots/banking-profiles.png).
+Open **Banking profiles** under **guide**. Move **Business** a little to the right, then drag **BusinessRelationship** between **User** and **Business** [to connect all three in a row](.github/screenshots/banking-profiles.png). Try moving **Country** below **Business** to see the connection flip.
 
 This demo uses JointJS for plain ER diagrams and supports `stroke` and `stroke-width` on entities. Diagrams with groups or other entity styles use the standard Mermaid renderer.
 
