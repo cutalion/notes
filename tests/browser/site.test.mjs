@@ -118,6 +118,40 @@ test('representative Markdown renders without remote assets', async () => {
   await page.close();
 });
 
+test('Fit width fills the diagram frame with smaller margins on narrow screens', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+  await page.goto(`${baseUrl}/guide/order-lifecycle/`);
+  const block = page.locator('.mermaid-block').nth(2);
+  const fit = block.getByRole('button', { name: 'Fit width' });
+  await fit.waitFor();
+  const margins = () => block.evaluate((element) => {
+    const frame = element.querySelector('.mermaid-viewport').getBoundingClientRect();
+    const picture = element.querySelector('pre.mermaid svg').getBoundingClientRect();
+    return [picture.left - frame.left, frame.right - picture.right, picture.top - frame.top, frame.bottom - picture.bottom];
+  });
+  await fit.click();
+  assert.equal(await fit.getAttribute('aria-pressed'), 'true');
+  const desktop = await margins();
+  assert.ok(desktop.every((gap) => gap > 0 && Math.abs(gap - desktop[0]) < 1));
+  assert.ok((await block.locator('.mermaid-viewport').boundingBox()).height > 800 * 0.8);
+
+  await block.getByRole('button', { name: 'Zoom in' }).click();
+  assert.equal(await fit.getAttribute('aria-pressed'), 'false');
+  await fit.click();
+  assert.equal(await fit.getAttribute('aria-pressed'), 'true');
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  const mobile = await margins();
+  assert.ok(mobile.every((gap) => gap > 0 && gap < desktop[0] && Math.abs(gap - mobile[0]) < 1));
+  assert.ok(await block.evaluate((element) => element.scrollWidth <= element.clientWidth));
+  await block.locator('.mermaid-fold').click();
+  await block.locator('.mermaid-fold').click();
+  assert.ok((await margins()).every((gap, index) => Math.abs(gap - mobile[index]) < 1));
+  await block.locator('[data-mermaid-action="reset"]').click();
+  assert.equal(await fit.getAttribute('aria-pressed'), 'false');
+  await page.close();
+});
+
 test('theme switching persists and rerenders Mermaid', async () => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
   const page = await context.newPage();
@@ -126,7 +160,7 @@ test('theme switching persists and rerenders Mermaid', async () => {
   await page.waitForFunction(() => document.querySelectorAll('.mermaid-viewport').length === 3);
   assert.equal(await page.locator('.mermaid-viewport').count(), 3);
   const block = page.locator('.mermaid-block').first();
-  assert.equal(await block.locator('.mermaid-header .mermaid-tools button').count(), 5);
+  assert.equal(await block.locator('.mermaid-header .mermaid-tools button').count(), 6);
   assert.equal(await block.locator('.mermaid-caption').textContent(), 'Diagram');
 
   const viewport = block.locator('.mermaid-viewport');

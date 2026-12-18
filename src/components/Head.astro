@@ -298,6 +298,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
       ['out', icon('<path d="M5 12h14"/>'), 'Zoom out'],
       ['in', icon('<path d="M5 12h14M12 5v14"/>'), 'Zoom in'],
       ['reset', '1:1', 'Reset pan and zoom'],
+      ['fit-width', icon('<path d="M2 5v14M22 5v14M5 12h14m-4-4 4 4-4 4M9 8l-4 4 4 4"/>'), 'Fit width'],
       ['fullscreen', icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'), 'Toggle full screen'],
     ];
     for (const [action, content, label] of controls) {
@@ -316,6 +317,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
     header.append(foldButton, toolbar);
     block.append(header, viewport);
 
+    const widthButton = toolbar.querySelector<HTMLButtonElement>('[data-mermaid-action="fit-width"]')!;
     let scale = 1;
     let offsetX = 0;
     let offsetY = 0;
@@ -325,9 +327,11 @@ import Default from '@astrojs/starlight/components/Head.astro';
 
     const draw = () => {
       pane.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
-      viewport.classList.toggle('is-zoomed', scale !== fitScale || offsetX !== fitX || offsetY !== 0);
+      const zoomed = scale !== fitScale || offsetX !== fitX || offsetY !== 0;
+      viewport.classList.toggle('is-zoomed', zoomed);
+      widthButton.setAttribute('aria-pressed', String(block.hasAttribute('data-fit-width') && !zoomed));
     };
-    // Shrink a tall diagram so the whole picture fits in 80% of the window height.
+    // Fit width lets the page grow vertically so tall diagrams keep readable labels.
     const fit = () => {
       const svg = diagram.querySelector('svg');
       // A folded diagram has no size. It is measured when it unfolds.
@@ -347,7 +351,9 @@ import Default from '@astrojs/starlight/components/Head.astro';
       // A tall picture is shrunk to the height limit below, and needs only the width it has then.
       const box = svg.viewBox.baseVal;
       const tall = parseFloat(frame.paddingTop) + parseFloat(frame.paddingBottom) + box.height;
-      const natural = Math.ceil(box.width * Math.min(1, window.innerHeight * 0.8 / tall) + around);
+      const fitWidth = block.hasAttribute('data-fit-width');
+      const heightScale = fitWidth ? 1 : Math.min(1, window.innerHeight * 0.8 / tall);
+      const natural = Math.ceil(box.width * heightScale + around);
       if (!isFullscreen && block.parentElement?.matches('.sl-markdown-content') && natural > block.offsetWidth + 8) {
         block.style.setProperty('--notes-natural-width', `${natural}px`);
         block.dataset.wide = '';
@@ -358,7 +364,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
       const maxHeight = isFullscreen ? viewport.clientHeight : window.innerHeight * 0.8;
       // In the note the pane also holds the padding around the picture, and all of it must fit.
       const height = isFullscreen ? rect.height : pane.getBoundingClientRect().height;
-      fitScale = Math.min(1, maxHeight / height, viewport.clientWidth / rect.width);
+      fitScale = fitWidth ? 1 : Math.min(1, maxHeight / height, viewport.clientWidth / rect.width);
       if (!isFullscreen && fitScale < 1) viewport.style.height = `${Math.ceil(height * fitScale)}px`;
       fitX = (viewport.clientWidth - rect.width * fitScale) / 2 - svgLeft * fitScale;
       scale = fitScale;
@@ -367,7 +373,11 @@ import Default from '@astrojs/starlight/components/Head.astro';
       draw();
       pane.style.transition = '';
     };
-    const reset = () => fit();
+    const setFitWidth = (enabled: boolean) => {
+      block.toggleAttribute('data-fit-width', enabled);
+      viewport.scrollTop = 0;
+      fit();
+    };
     const zoomAt = (nextScale: number, x: number, y: number) => {
       const bounded = Math.min(8, Math.max(0.4, nextScale));
       offsetX = x - ((x - offsetX) * bounded / scale);
@@ -384,8 +394,9 @@ import Default from '@astrojs/starlight/components/Head.astro';
     };
 
     viewport.addEventListener('wheel', (event) => {
-      const isFullscreen = document.fullscreenElement === block;
-      if (!isFullscreen && !event.ctrlKey && !event.metaKey) return;
+      // In full screen a tall picture needs the wheel for scrolling.
+      const wheelZoom = document.fullscreenElement === block && !block.hasAttribute('data-fit-width');
+      if (!wheelZoom && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       zoomAt(scale * Math.exp(-event.deltaY / 300), ...localPoint(event));
     }, { passive: false });
@@ -426,7 +437,8 @@ import Default from '@astrojs/starlight/components/Head.astro';
       const centerY = pane.clientHeight / 2;
       if (button.dataset.mermaidAction === 'in') zoomAt(scale * 1.4, centerX, centerY);
       if (button.dataset.mermaidAction === 'out') zoomAt(scale / 1.4, centerX, centerY);
-      if (button.dataset.mermaidAction === 'reset') reset();
+      if (button.dataset.mermaidAction === 'reset') setFitWidth(false);
+      if (button === widthButton) setFitWidth(button.getAttribute('aria-pressed') !== 'true');
       if (button.dataset.mermaidAction === 'fullscreen') {
         if (document.fullscreenElement) document.exitFullscreen();
         else block.requestFullscreen().catch(() => undefined);

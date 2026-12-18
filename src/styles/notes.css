@@ -1034,6 +1034,7 @@ h1#_top {
   border: 1px solid var(--notes-color-line);
   border-radius: var(--notes-radius-large);
   background: var(--notes-color-page);
+  container-type: inline-size;
 }
 
 .mermaid-header {
@@ -1128,6 +1129,7 @@ h1#_top {
   background: var(--notes-color-hover);
 }
 
+.mermaid-tools button[aria-pressed='true'],
 .mermaid-tools button:active {
   background: var(--notes-color-pressed);
 }
@@ -1205,6 +1207,35 @@ pre.mermaid svg {
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+
+@container (width < 24rem) {
+  .mermaid-header {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+
+  .mermaid-tools {
+    margin-inline-start: auto;
+  }
+}
+
+.mermaid-block[data-fit-width] pre.mermaid {
+  padding: clamp(var(--notes-space-1), 3cqi, var(--notes-space-4));
+}
+
+/* Mermaid sets the natural width as an inline maximum. */
+.mermaid-block[data-fit-width] pre.mermaid > svg {
+  width: 100%;
+  max-width: none !important;
+}
+
+.mermaid-block[data-fit-width] .mermaid-viewport:not(.is-zoomed) {
+  touch-action: pan-y pinch-zoom;
+}
+
+.mermaid-block[data-fit-width]:fullscreen .mermaid-viewport {
+  overflow-y: auto;
 }
 
 .mermaid-block:fullscreen {
