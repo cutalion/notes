@@ -310,6 +310,57 @@ test('moving Country below Business flips both ends and keeps the crow’s foot 
   await page.close();
 });
 
+test('nudging any banking table keeps unrelated lines still and nearby bends and labels close', async () => {
+  const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  // Previously, moving a table again rerouted every relationship on this rearranged diagram.
+  const layout = {
+    USER: [39, 220], BUSINESS: [770, 281], COUNTRY: [792, 104], BANKING_PROFILE: [635, 635],
+    BRIDGE_PROFILE: [350, 1000], BRIDGE_CUSTOMER: [840, 1130], BUSINESS_RELATIONSHIP: [418, 40],
+  };
+  for (const [id, [x, y]] of Object.entries(layout)) await moveTable(page, id, x, y);
+  const snapshot = () => page.locator('.joint-link').evaluateAll((links) => links.map((link) => {
+    const path = link.querySelector('[joint-selector="line"]');
+    const matrix = path.getScreenCTM();
+    const label = link.querySelector('text').getBoundingClientRect();
+    const points = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+      const { x, y } = path.getPointAtLength(path.getTotalLength() * t).matrixTransform(matrix);
+      return [x, y];
+    });
+    return { name: link.textContent, points, label: [label.x, label.y] };
+  }));
+  let before = await snapshot();
+  const distance = ([x, y], [a, b]) => Math.hypot(x - a, y - b);
+  for (const id of Object.keys(layout).reverse()) {
+    const table = page.locator(`[data-entity="${id}"]`);
+    const rect = await table.boundingBox();
+    const touches = ([x, y]) => x >= rect.x - 1 && x <= rect.x + rect.width + 1 &&
+      y >= rect.y - 1 && y <= rect.y + rect.height + 1;
+    const attached = before.map(({ points }) => touches(points[0]) || touches(points.at(-1)));
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const dx of [-1, -2, -3, -2, -1, 0, 1, 2, 3]) {
+      await page.mouse.move(x + dx, y - 1);
+      const after = await snapshot();
+      for (const [i, { name, points, label }] of after.entries()) {
+        const delta = Math.max(distance(label, before[i].label),
+          ...points.map((p, j) => distance(p, before[i].points[j])));
+        assert.ok(delta <= (attached[i] ? 3 : 0), `${name} jumped by ${delta} when ${id} moved one pixel`);
+      }
+      before = after;
+    }
+    await page.mouse.up();
+    assert.ok(Math.abs((await table.boundingBox()).x - rect.x - 3) < 1);
+    assert.deepEqual(await snapshot(), before);
+  }
+  await page.reload();
+  await page.locator('[data-entity="BUSINESS_RELATIONSHIP"]').waitFor();
+  assert.deepEqual(await snapshot(), before);
+  await page.close();
+});
+
 test('the two User relationships keep separate ends and labels as the gap to BridgeProfile narrows', async () => {
   const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
   await page.goto(`${baseUrl}/guide/banking-profiles/`);
