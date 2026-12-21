@@ -1,4 +1,4 @@
-import { g, type dia } from '@joint/core';
+import { g, routers, type dia } from '@joint/core';
 
 type Point = dia.Point;
 type Interval = [number, number];
@@ -41,16 +41,25 @@ export function labelOffset(mid: Point, w: number, h: number, occupied: g.Rect[]
   return offset;
 }
 
-// Leave a larger gap between relationships when there is room on the same face.
+// Prefer generous margins at both corners and between markers. Short edges and
+// narrow overlaps can give up some of that space to keep a clear straight line.
+const minInset = 12;
+const minSeparation = 16;
+const clearances = [[40, 88], [40, 80], [36, 64], [32, 48], [24, 40], [20, 32], [16, 24], [minInset, minSeparation]];
+const slide = (prior: number, target: number, travel: number) =>
+  Math.max(prior - travel, Math.min(prior + travel, target));
+
 function lane(low: number, high: number, preferred: number, marks: number[], obstacles: Interval[] = []) {
-  for (const space of [40, 20, 16]) {
+  if (high - low < 2 * minInset) return;
+  for (const [inset, space] of clearances) {
+    const margin = Math.min(inset, (high - low) / 2);
     const blocked = obstacles.concat(marks.map((p): Interval => [p - space, p + space]));
-    const value = nearest(low, high, preferred, blocked);
+    const value = nearest(low + margin, high - margin, preferred, blocked);
     if (value !== undefined) return value;
   }
 }
 
-function marksOn(used: Point[], axis: 'x' | 'y', start: number, end: number) {
+function marksOn(used: Point[], axis: 'x' | 'y', start: number, end = start) {
   const across = axis === 'x' ? 'y' : 'x';
   return used.filter((p) => Math.abs(p[axis] - start) < 1 || Math.abs(p[axis] - end) < 1).map((p) => p[across]);
 }
@@ -65,9 +74,9 @@ function straight(a: g.Rect, b: g.Rect, obstacles: g.Rect[], used: Point[], prev
   const start = forward ? a.corner()[along] : a[along];
   const finish = forward ? b[along] : b.corner()[along];
   const gap = forward ? finish - start : start - finish;
-  const low = Math.max(a[across], b[across]) + 12;
-  const high = Math.min(a.corner()[across], b.corner()[across]) - 12;
-  if (gap <= 0 || low > high) return;
+  const low = Math.max(a[across], b[across]);
+  const high = Math.min(a.corner()[across], b.corner()[across]);
+  if (gap <= 0 || high - low < 2 * minInset) return;
 
   // A table across the middle of the gap may still leave a clear path to either side.
   const blocked: Interval[] = [];
@@ -79,15 +88,17 @@ function straight(a: g.Rect, b: g.Rect, obstacles: g.Rect[], used: Point[], prev
 
   const size = horizontal ? 'height' : 'width';
   const center = (a[size] < b[size] ? a : b).center()[across];
-  const preferred = center < low || center > high ? (low + high) / 2 : center;
+  const preferred = center < low + minInset || center > high - minInset ? (low + high) / 2 : center;
   const marks = marksOn(used, along, start, finish);
   // A small change in the overlap should slide a straight line along the edge,
   // without snapping it to the opposite side of another relationship.
   let value;
   if (previous?.points.length === 2 && previous.points[0][across] === previous.points[1][across]) {
     const prior = previous.points[0][across];
-    const target = Math.max(prior - previous.travel, Math.min(prior + previous.travel, preferred));
-    value = nearest(low, high, target, blocked.concat(marks.map((p): Interval => [p - 16, p + 16])));
+    const target = lane(low, high, slide(prior, preferred, previous.travel), marks, blocked);
+    if (target === undefined) return;
+    const limits = marks.map((p): Interval => [p - minSeparation, p + minSeparation]);
+    value = nearest(low + minInset, high - minInset, slide(prior, target, previous.travel), blocked.concat(limits));
   } else value = lane(low, high, preferred, marks, blocked);
   if (value === undefined) return;
   const point = (position: number) => horizontal ? { x: position, y: value } : { x: value, y: position };
@@ -111,7 +122,7 @@ export function fixedRoute(from: string, to: string, boxes: Bounds, points: Poin
 
 // Only the segment next to the moving box and its adjoining bend need to move.
 // Keep their orientation until a segment doubles back or runs into a box.
-function stretch(route: PreviousRoute, a: g.Rect, b: g.Rect, beforeA: g.Rect, beforeB: g.Rect, obstacles: g.Rect[]) {
+function stretch(route: PreviousRoute, a: g.Rect, b: g.Rect, beforeA: g.Rect, beforeB: g.Rect, obstacles: g.Rect[], used: Point[]) {
   const { points: previous, startSpace, endSpace } = route;
   if (previous.length < 3) return;
   const points = previous.map(({ x, y }) => ({ x, y }));
@@ -142,6 +153,21 @@ function stretch(route: PreviousRoute, a: g.Rect, b: g.Rect, beforeA: g.Rect, be
     move(0, 1, a.x - beforeA.x, a.y - beforeA.y);
     move(points.length - 1, points.length - 2, b.x - beforeB.x, b.y - beforeB.y);
   }
+  // A single bend can slide along either face as room opens up. Leaving it
+  // pinned can trap the next straight connection between it and a corner.
+  if (!route.nudge && points.length === 3) {
+    const bend = points[1];
+    function adjust(p: Point, box: g.Rect, other: Point) {
+      const axis = Math.abs(p.x - bend.x) < 1 ? 'y' : 'x';
+      const across = axis === 'x' ? 'y' : 'x';
+      const marks = marksOn(used, axis, p[axis]);
+      const target = lane(box[across], box.corner()[across], other[across], marks);
+      if (target === undefined) return;
+      p[across] = bend[across] = slide(p[across], target, route.travel);
+    }
+    adjust(points[0], a, points[2]);
+    adjust(points[2], b, points[0]);
+  }
   for (let i = 1; i < points.length; i++) {
     const axis = Math.abs(previous[i].x - previous[i - 1].x) < 1 ? 'y' : 'x';
     const old = previous[i][axis] - previous[i - 1][axis];
@@ -155,17 +181,61 @@ function stretch(route: PreviousRoute, a: g.Rect, b: g.Rect, beforeA: g.Rect, be
   return points;
 }
 
-// For a diagonal or obstructed connection, JointJS can choose any side. A point
-// just inside the nearest corner shortens both legs without crowding the markers.
+// JointJS can leave a diagonal or obstructed connection on either axis. Allow
+// for neighbouring markers on both until the router picks a side.
 function near(a: g.Rect, b: g.Rect, used: Point[]) {
-  const { x, y } = b.center();
-  const corner = a.corner();
-  const dx = Math.max(a.x + 12, Math.min(corner.x - 12, x));
-  const dy = Math.max(a.y + 12, Math.min(corner.y - 12, y));
+  const other = b.center();
+  const end = a.corner();
   return {
-    x: lane(a.x + 12, corner.x - 12, dx, marksOn(used, 'y', a.y, corner.y)) ?? dx,
-    y: lane(a.y + 12, corner.y - 12, dy, marksOn(used, 'x', a.x, corner.x)) ?? dy,
+    x: lane(a.x, end.x, other.x, marksOn(used, 'y', a.y, end.y)) ?? a.center().x,
+    y: lane(a.y, end.y, other.y, marksOn(used, 'x', a.x, end.x)) ?? a.center().y,
   };
+}
+
+// Use the room on another side before squeezing in an extra marker.
+function directions(a: g.Rect, { x, y }: Point, used: Point[]) {
+  const end = a.corner();
+  const sides = {
+    top: { x, y: a.y }, bottom: { x, y: end.y },
+    left: { x: a.x, y }, right: { x: end.x, y },
+  };
+  const free = Object.entries(sides).filter(([, p]) =>
+    used.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= 32)).map(([side]) => side);
+  return free.length ? free : Object.keys(sides);
+}
+
+// Two well-spaced ends can still lead to almost coincident lines in the
+// middle. Slide only the stretch between bends, keeping both ends fixed.
+export function separateBends(points: Point[], paths: Point[][], boxes: Bounds, travel: number) {
+  for (let i = 1; i < points.length - 2; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const along = Math.abs(a.x - b.x) < 1 ? 'y' : 'x';
+    const across = along === 'x' ? 'y' : 'x';
+    const low = Math.min(a[along], b[along]);
+    const high = Math.max(a[along], b[along]);
+    const blocked: Interval[] = [];
+    for (const path of paths) {
+      for (let j = 1; j < path.length; j++) {
+        const p = path[j - 1];
+        const q = path[j];
+        if (Math.abs(p[across] - q[across]) > 1) continue;
+        const overlap = Math.min(high, Math.max(p[along], q[along])) - Math.max(low, Math.min(p[along], q[along]));
+        if (overlap > 16) blocked.push([p[across] - 32, p[across] + 32]);
+      }
+    }
+    const before = points[i - 1][across];
+    const after = points[i + 2][across];
+    const min = Math.min(before, after) + 28;
+    const max = Math.max(before, after) - 28;
+    const here = a[across];
+    if (here < min || here > max) continue;
+    const target = nearest(min, max, here, blocked);
+    if (target === undefined || target === here) continue;
+    const value = slide(here, target, travel);
+    const swept = g.Rect.fromPointUnion(a, { ...b, [across]: value })!.inflate(4);
+    if (![...boxes.values()].some((box) => box.intersect(swept))) a[across] = b[across] = value;
+  }
 }
 
 // JointJS searches an unbounded grid by default. Keep bends inside the SVG
@@ -174,7 +244,12 @@ export function detourRouter(boxes: Iterable<g.Rect>, page: g.Rect) {
   const padding = 24;
   const padded = Array.from(boxes, (box) => box.clone().inflate(padding));
   const isPointObstacle = (p: Point) => !page.containsPoint(p) || padded.some((box) => box.containsPoint(p));
-  return { page, manhattan: { name: 'manhattan', args: { padding, step: 16, maximumLoops: 6000, isPointObstacle } } };
+  const args = { padding, step: 16, maximumLoops: 6000, isPointObstacle };
+  // If all the roomier sides are blocked, try every side before letting
+  // JointJS fall back to a route that ignores the other tables.
+  const fallbackRouter = (vertices: Point[], _: unknown, view: dia.LinkView) =>
+    routers.manhattan(vertices, { ...args, fallbackRouter: routers.orthogonal }, view);
+  return { page, args: { ...args, fallbackRouter } };
 }
 
 export function route(link: dia.Link, paper: dia.Paper, boxes: Bounds, used: Point[], router: ReturnType<typeof detourRouter>,
@@ -188,8 +263,8 @@ export function route(link: dia.Link, paper: dia.Paper, boxes: Bounds, used: Poi
   let retained;
   const saving = 80;
   if (previous && (!direct || previous.nudge)) {
-    const path = stretch(previous, a, b, previous.boxes.get(from)!, previous.boxes.get(to)!, obstacles);
-    const clear = (end: Point) => used.every((p) => Math.hypot(p.x - end.x, p.y - end.y) >= 16);
+    const path = stretch(previous, a, b, previous.boxes.get(from)!, previous.boxes.get(to)!, obstacles, used);
+    const clear = (end: Point) => used.every((p) => Math.hypot(p.x - end.x, p.y - end.y) >= minSeparation);
     if (path && clear(path[0]) && clear(path[path.length - 1]) && path.every((p) => router.page.containsPoint(p))) {
       // Once a table has travelled past its neighbour, stretching can leave a
       // long detour. Switch only if a new path actually saves a substantial bend.
@@ -201,10 +276,22 @@ export function route(link: dia.Link, paper: dia.Paper, boxes: Bounds, used: Poi
     }
   }
   if (direct) return direct;
+  const start = near(a, b, used);
+  const end = near(b, a, used);
+  // JointJS reduces the grid step to the distance between nearly aligned
+  // anchors. A subpixel step can exhaust the search before it clears a table.
+  for (const axis of ['x', 'y'] as const) {
+    if (Math.abs(start[axis] - end[axis]) >= router.args.step / 2) continue;
+    const low = Math.max(a[axis], b[axis]) + minInset;
+    const high = Math.min(a.corner()[axis], b.corner()[axis]) - minInset;
+    if (low <= high) start[axis] = end[axis] = Math.max(low, Math.min(high, (start[axis] + end[axis]) / 2));
+  }
   link.set({
-    source: endpoint(from, a, near(a, b, used), 'bbox'),
-    target: endpoint(to, b, near(b, a, used), 'bbox'),
-    vertices: [], router: router.manhattan,
+    source: endpoint(from, a, start, 'bbox'),
+    target: endpoint(to, b, end, 'bbox'),
+    vertices: [], router: { name: 'manhattan', args: {
+      ...router.args, startDirections: directions(a, start, used), endDirections: directions(b, end, used),
+    } },
   });
   const view = link.findView(paper);
   const points = [view.sourcePoint, ...view.route, view.targetPoint].map(({ x, y }) => ({ x, y }));

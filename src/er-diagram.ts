@@ -2,7 +2,7 @@ import { dia, g, shapes } from '@joint/core';
 import ELK, { type ElkPoint, type ElkNode } from 'elkjs/lib/elk-api.js';
 import workerUrl from 'elkjs/lib/elk-worker.min.js?url';
 import type { EntityNode } from 'mermaid/dist/diagrams/er/erTypes.js';
-import { detourRouter, fixedRoute, labelOffset, route } from './er-routing';
+import { detourRouter, fixedRoute, labelOffset, route, separateBends } from './er-routing';
 
 interface Relationship {
   id: string;
@@ -106,8 +106,8 @@ function entity(node: EntityNode) {
   });
 }
 
-function edgeLabel(label: string) {
-  const lines = wrap(label, 168);
+function edgeLabel(label: string, width = 168) {
+  const lines = wrap(label, width);
   return {
     text: lines.join('\n'), width: Math.ceil(Math.max(0, ...lines.map((line) => pen.measureText(line).width))) + 14,
     height: 18 * lines.length + 6, layoutOptions: { 'elk.edgeLabels.inline': 'true' },
@@ -133,6 +133,7 @@ interface Connection {
   scale: number;
   initial: ElkPoint[];
   points: ElkPoint[];
+  compact?: ReturnType<typeof edgeLabel>;
 }
 
 interface SavedRoute {
@@ -215,10 +216,15 @@ function positionLabels(connections: Connection[], paper: dia.Paper, boxes: dia.
     }
     let fallback;
     const points = candidates.map((distance) => ({ distance, point: view.getPointAtRatio(distance) }));
-    for (const offset of offsets) {
+    for (const candidate of offsets) {
       for (const { distance, point: { x, y } } of points) {
-        const rect = new g.Rect(x - w / 2 + offset.x, y - h / 2 + offset.y, w, h);
+        // Near the page edge, moving the label a few units inward can keep
+        // it on its own connector instead of over a parallel line.
+        const left = Math.max(0, Math.min(page.width - w, x - w / 2 + candidate.x));
+        const top = Math.max(0, Math.min(page.height - h, y - h / 2 + candidate.y));
+        const rect = new g.Rect(left, top, w, h);
         if (!page.containsRect(rect) || occupied.some((area) => area.intersect(rect))) continue;
+        const offset = { x: left + w / 2 - x, y: top + h / 2 - y };
         if (!paths.some((path, i) => i !== index && g.intersection.polylineWithRect(path, rect))) return place(rect, distance, offset);
         fallback ??= () => place(rect, distance, offset);
       }
@@ -230,11 +236,14 @@ function positionLabels(connections: Connection[], paper: dia.Paper, boxes: dia.
   });
 }
 
+// Keep readers' table positions when the routing rules change. Reusing older
+// paths would also bring back the crowded markers on those tables.
+const routingVersion = 2;
 function savedLayout(key: string): { positions: Record<string, ElkPoint>; routes?: Record<string, SavedRoute> } {
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {};
-    // The first version remembered only table positions.
-    return data.positions ? data : { positions: data };
+    if (!data.positions) return { positions: data };
+    return data.routingVersion === routingVersion ? data : { positions: data.positions };
   } catch {
     return { positions: {} };
   }
@@ -319,11 +328,13 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
         },
       });
     }
-    return { link, edge, initial, points: initial, scale: 1 };
+    // A fixed second width avoids rewrapping individual words on every pixel of a drag.
+    const compact = label ? edgeLabel(edge.label, 128) : undefined;
+    return { link, edge, initial, points: initial, scale: 1, compact };
   });
 
   function draw(connection: Connection, points: ElkPoint[]) {
-    const { link, edge } = connection;
+    const { link, edge, compact } = connection;
     link.set(fixedRoute(edge.start, edge.end, current, points));
     connection.points = points;
     // JointJS caches a marker definition for each size. A fixed set bounds the cache during a drag.
@@ -332,6 +343,20 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     const scale = [1, 0.75, 0.5, 0.375].find((s) => size * s + 3 <= gap) ?? 0.25;
     if (scale !== connection.scale) link.attr({ line: markers(edge, scale) });
     connection.scale = scale;
+
+    // On a short horizontal link, an extra line of text can keep the label
+    // between its own tables instead of on a neighbouring relationship.
+    const normal = routes.get(edge.id)!.labels?.[0];
+    if (!normal || !compact) return;
+    const short = points !== connection.initial && points[0].y === points[1].y &&
+      compact.width + 8 <= gap && gap < normal.width! + 8;
+    const label = short ? compact : normal;
+    if (link.label(0).attrs?.text?.text !== label.text) {
+      link.label(0, {
+        size: { width: label.width!, height: label.height! }, attrs: { text: { text: label.text } },
+        position: { distance: 0.5, offset: { x: 0, y: 0 } },
+      });
+    }
   }
 
   function movedBoxes() {
@@ -366,6 +391,11 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     const changed = new Set<Connection>();
     const fresh = new Set<Connection>();
     const used: ElkPoint[] = [];
+    const paths: ElkPoint[][] = [];
+    function reserve(points: ElkPoint[]) {
+      used.push(points[0], points[points.length - 1]);
+      paths.push(points);
+    }
     for (const connection of connections) {
       const { edge } = connection;
       const attached = moved.some((box) => edge.start === box.id || edge.end === box.id);
@@ -378,7 +408,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
         if (!attached && !prior) displaced.set(connection, snapshot(connection));
         changed.add(connection);
       } else {
-        used.push(connection.points[0], connection.points[connection.points.length - 1]);
+        reserve(connection.points);
       }
     }
     const router = detourRouter(current.values(), page);
@@ -390,9 +420,10 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
         startSpace: markerLength(edge.arrowTypeStart) + 2, endSpace: markerLength(edge.arrowTypeEnd) + 2,
       } : undefined;
       const result = route(link, paper, current, used, router, previous);
+      if (!nudge) separateBends(result, paths, current, travel);
       draw(connection, result);
       if (!attached || travel > 24) fresh.add(connection);
-      used.push(result[0], result[result.length - 1]);
+      reserve(result);
     }
     positionLabels(connections, paper, boxes, page, changed, fresh);
   }
@@ -418,7 +449,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
       if (moved.length) {
         const positions = Object.fromEntries(moved.map((box) => [box.id, box.position()]));
         const routes = Object.fromEntries(connections.map((c) => [c.edge.id, snapshot(c)]));
-        localStorage.setItem(key, JSON.stringify({ positions, routes }));
+        localStorage.setItem(key, JSON.stringify({ routingVersion, positions, routes }));
       } else localStorage.removeItem(key);
     } catch {
       // Dragging still works when the browser blocks storage.

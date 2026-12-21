@@ -384,6 +384,63 @@ test('the two User relationships keep separate ends and labels as the gap to Bri
   await page.close();
 });
 
+test('connections leave room at the corners and between markers on a rearranged banking diagram', async () => {
+  const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
+  await page.goto(`${baseUrl}/guide/banking-profiles/`);
+  const layout = {
+    BUSINESS: [920, 44], COUNTRY: [940, 371], USER: [34, 31], BRIDGE_CUSTOMER: [8, 868],
+    BRIDGE_PROFILE: [8, 444], BANKING_PROFILE: [487, 462], BUSINESS_RELATIONSHIP: [363, 20],
+  };
+  for (const [id, [x, y]] of Object.entries(layout)) await moveTable(page, id, x, y);
+
+  const checkSpacing = async () => {
+    await checkStraightLink(page, 'personal profile', 'USER', 'BRIDGE_PROFILE', 'bottom');
+    await checkStraightLink(page, 'bridge_profiles', 'USER', 'BRIDGE_PROFILE', 'bottom');
+    await checkVisibleLabels(page);
+    const gaps = await page.locator('pre[data-notes-er]').evaluate((diagram) => {
+      const corners = [...diagram.querySelectorAll('.joint-element rect')].flatMap((box) => {
+        const { left, top, right, bottom } = box.getBoundingClientRect();
+        return [{ x: left, y: top }, { x: right, y: top }, { x: left, y: bottom }, { x: right, y: bottom }];
+      });
+      const ends = [...diagram.querySelectorAll('.joint-link [joint-selector="line"]')].flatMap((path) =>
+        [0, path.getTotalLength()].map((at) => path.getPointAtLength(at).matrixTransform(path.getScreenCTM())));
+      const scale = diagram.querySelector('svg').getScreenCTM().a;
+      const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) / scale;
+      return {
+        corner: Math.min(...ends.flatMap((p) => corners.map((q) => distance(p, q)))),
+        other: Math.min(...ends.flatMap((p, i) => ends.slice(i + 1).map((q) => distance(p, q)))),
+      };
+    });
+    assert.ok(gaps.corner >= 24 && gaps.other >= 40, JSON.stringify(gaps));
+  };
+  await checkSpacing();
+
+  const banking = page.locator('[data-entity="BANKING_PROFILE"]');
+  const label = page.locator('.joint-link').filter({ hasText: 'banking_profile_id' }).locator('text');
+  const start = await label.boundingBox();
+  const bridge = await page.locator('[data-entity="BRIDGE_PROFILE"]').boundingBox();
+  assert.ok(start.x > bridge.x + bridge.width && start.x + start.width < (await banking.boundingBox()).x);
+  await dragEntity(page, banking, 3, -1);
+  const moved = await label.boundingBox();
+  assert.ok(Math.hypot(moved.x - start.x, moved.y - start.y) < 4);
+
+  // Pages saved with the old router can have two straight lines only 16 units apart.
+  const boxes = () => page.locator('.joint-element').evaluateAll((els) => els.map((el) => el.getAttribute('transform')));
+  const before = await boxes();
+  await page.locator('.joint-link').filter({ hasText: /personal profile|bridge_profiles/ }).evaluateAll((links) => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith('notes:er:'));
+    const { positions, routes } = JSON.parse(localStorage.getItem(key));
+    for (const [index, link] of links.entries()) {
+      for (const point of routes[link.getAttribute('model-id')].points) point.x = 165 - 16 * index;
+    }
+    localStorage.setItem(key, JSON.stringify({ positions, routes }));
+  });
+  await page.reload();
+  await checkSpacing();
+  assert.deepEqual(await boxes(), before);
+  await page.close();
+});
+
 test('a detour to the far corner stays inside the ER diagram', async () => {
   const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
   await page.goto(`${baseUrl}/guide/banking-profiles/`);

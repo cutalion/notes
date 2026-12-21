@@ -87,7 +87,7 @@ Notes support tables, task lists, fenced code with highlighting, callouts such a
 
 In a Mermaid `erDiagram`, drag a box or focus it and use the arrow keys. Hold Shift for larger steps. Connections switch sides as you move the box. Line up two boxes horizontally or vertically for a straight connection when the space between them is clear. When zoomed in, drag the background to pan.
 
-Small movements keep the existing bends where possible. Other lines stay in place unless the box gets in their way. The browser remembers the boxes, lines, and labels for each version of the diagram in this note.
+Connections spread out along the edges and leave room at the corners when space allows. Small movements keep the existing bends where possible. Other lines stay in place unless the box gets in their way. The browser remembers the boxes, lines, and labels for each version of the diagram in this note.
 
 Click **Reset layout** (the circular arrow) to restore the automatic layout. **1:1** resets pan and zoom separately. Copy gives you the original Mermaid code with its title.
 
