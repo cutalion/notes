@@ -372,6 +372,47 @@ erDiagram
   PAYMENT ||..o{ REFUND : returns
 ```
 
+#### A captured order
+
+The order endpoint returns each payment with its refunds. Here the customer returned one item, so the order is still `paid`.
+
+```json
+{
+  "id": "ord_2048",
+  "status": "paid",
+  "customer": {
+    "id": "cus_431",
+    "name": "Alex Chen"
+  },
+  "items": [
+    {
+      "sku": "notebook",
+      "quantity": 2,
+      "unit_price_cents": 1200
+    },
+    {
+      "sku": "pencil",
+      "quantity": 1,
+      "unit_price_cents": 200
+    }
+  ],
+  "payments": [
+    {
+      "id": "pay_836",
+      "amount_cents": 2600,
+      "refunds": [
+        {
+          "id": "ref_123",
+          "amount_cents": 200,
+          "reason": "returned"
+        }
+      ]
+    }
+  ],
+  "currency": "USD"
+}
+```
+
 ### A long command
 
 The line below does not fit the column, so the block scrolls sideways and the page does not.

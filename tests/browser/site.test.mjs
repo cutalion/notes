@@ -1191,6 +1191,122 @@ async function waitForTraceLayout(page) {
     document.querySelectorAll('.mermaid-block').length === document.querySelectorAll('pre.mermaid').length);
 }
 
+test('the code preview counts visible lines and keeps nested JSON folds when expanded or reloaded', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { window.__copiedCode = text; } },
+    });
+  });
+  await page.goto(`${baseUrl}/guide/order-lifecycle/`);
+  await waitForTraceLayout(page);
+  const block = page.locator('.notes-code').filter({ hasText: 'ord_2048' });
+  const lines = block.locator('.line');
+  const visible = block.locator('.line:visible');
+  const fold = (line) => lines.nth(line - 1).getByRole('button');
+  const toggle = block.locator('.notes-code-toggle');
+  const source = fs.readFileSync(path.join(fixtureRoot, 'docs/guide/order-lifecycle.md'), 'utf8').match(/```json\n([\s\S]*?)\n```/)[1];
+
+  assert.equal(await page.locator('.notes-code-toggle').count(), 1);
+  assert.equal(await block.locator('pre').innerText(), source.split('\n').slice(0, 12).join('\n'));
+  assert.equal(await toggle.textContent(), 'Show 22 more lines');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+
+  await fold(9).press('Enter');
+  assert.equal(await visible.count(), 12);
+  assert.equal(await toggle.textContent(), 'Show 18 more lines');
+  assert.equal(await lines.nth(9).isVisible(), false);
+  assert.equal(await lines.nth(14).isVisible(), true);
+  await fold(8).click();
+  assert.equal(await toggle.textContent(), 'Show 11 more lines');
+  await toggle.press('Space');
+  assert.equal(await toggle.textContent(), 'Collapse code');
+  assert.equal(await visible.count(), 23);
+  assert.equal(await lines.last().isVisible(), true);
+
+  await page.reload();
+  await waitForTraceLayout(page);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await fold(8).getAttribute('aria-expanded'), 'false');
+  await fold(8).locator('svg').click();
+  assert.equal(await fold(9).getAttribute('aria-expanded'), 'false');
+  assert.equal(await visible.count(), 30);
+
+  await toggle.click();
+  assert.equal(await visible.count(), 12);
+  await fold(1).click();
+  assert.equal(await visible.count(), 1);
+  assert.equal(await toggle.isVisible(), false);
+  await block.locator('.notes-code-copy').click();
+  await page.waitForFunction((expected) => window.__copiedCode === expected, source);
+
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await block.locator('pre').innerText(), source);
+  assert.equal(await block.locator('button:visible').count(), 0);
+  await page.emulateMedia({ media: 'screen' });
+  assert.equal(await visible.count(), 1);
+  await fold(1).click();
+  await fold(9).click();
+  assert.equal(await toggle.textContent(), 'Show 22 more lines');
+  assert.equal(await page.evaluate(() => localStorage.getItem(`notes:codeFolds:${location.pathname}`)), null);
+  await page.close();
+});
+
+test('a text match reveals the code beyond the preview and leaves unrelated folds closed', async () => {
+  const page = await browser.newPage();
+  const url = `${baseUrl}/guide/order-lifecycle/`;
+  await page.goto(url);
+  await waitForTraceLayout(page);
+  const matches = await search(page, 'pay_836');
+  assert.ok(matches.some((match) => match.url === '/guide/order-lifecycle/'));
+  const block = page.locator('.notes-code').filter({ hasText: 'ord_2048' });
+  await block.getByRole('button', { name: 'Fold lines 4–7' }).click();
+  await block.getByRole('button', { name: 'Fold lines 1–34' }).click();
+  await page.goto('about:blank');
+  await page.goto(url + '#:~:text=pay_836');
+  await block.locator('.line').filter({ hasText: 'pay_836' }).waitFor();
+  assert.equal(await block.locator('.notes-code-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(await block.locator('.line').filter({ hasText: 'Alex Chen' }).isVisible(), false);
+  await page.close();
+});
+
+test('the entire code example is readable without JavaScript', async () => {
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  await page.goto(`${baseUrl}/guide/order-lifecycle/`);
+  const block = page.locator('.notes-code').filter({ hasText: 'ord_2048' });
+  assert.equal(await block.locator('.line:visible').count(), 34);
+  await page.close();
+});
+
+test('a method stays folded inside its class, trace file and section on a phone', async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, hasTouch: true });
+  await page.goto(`${baseUrl}/guide/order-lifecycle/`);
+  await waitForTraceLayout(page);
+  const file = page.locator('.trace-file').nth(1);
+  const summary = file.locator('summary');
+  const lines = file.locator('.line:visible');
+  const method = file.locator('.line').nth(2).locator('button');
+  const section = page.locator('.sl-heading-wrapper:has(#capture) .notes-fold');
+  await method.press('Space');
+  assert.equal(await lines.count(), 3);
+  await file.getByRole('button', { name: 'Fold lines 2–5' }).tap();
+  assert.equal(await lines.count(), 2);
+  await summary.tap();
+  await section.tap();
+  await section.tap();
+  assert.equal(await file.locator('pre').isVisible(), false);
+  await summary.tap();
+  assert.equal(await lines.count(), 2);
+  await file.getByRole('button', { name: 'Unfold lines 2–5' }).tap();
+  assert.equal(await method.getAttribute('aria-expanded'), 'false');
+  assert.equal(await lines.count(), 3);
+  await method.tap();
+  assert.equal(await lines.count(), 5);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.close();
+});
+
 test('a trace groups files in folders that fold without hiding the code', async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${baseUrl}/guide/order-lifecycle/`);

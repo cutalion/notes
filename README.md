@@ -83,6 +83,16 @@ A file or folder whose name starts with `_` or `.` is not part of the site. Use 
 
 Notes support tables, task lists, fenced code with highlighting, callouts such as `:::note` and `:::caution`, and `mermaid` code fences for diagrams.
 
+### Fold code
+
+Click the arrow beside the opening line to fold a JSON object or array, a module, a class, a method, or any indented block. Click the arrow or the ellipsis to open it again. You can also focus the arrow and press Enter or Space. This works in [code traces](#trace-a-call-across-files) too.
+
+Blocks longer than 16 lines show the first 12. The button below the preview shows how many more lines you can reveal. Click it to expand the block, then **Collapse code** to return to the preview. Folding a group makes room for later lines.
+
+The browser remembers your choices for each example until its code changes. **Copy code** and printing include the complete example. Fences marked `json`, `jsonc`, or `jsonl` use matching brackets even without indentation. Other languages use indentation.
+
+![A JSON preview with the customer and first item folded](.github/screenshots/code.png)
+
 ### Move entities in an ER diagram
 
 In a Mermaid `erDiagram`, drag a box or focus it and use the arrow keys. Hold Shift for larger steps. Connections switch sides as you move the box. Line up two boxes horizontally or vertically for a straight connection when the space between them is clear. When zoomed in, drag the background to pan.

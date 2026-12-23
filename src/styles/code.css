@@ -27,6 +27,145 @@
   color: var(--shiki-dark);
 }
 
+/* Shiki's newlines belong on the clipboard. Only the line spans take up space
+   on screen, so a hidden line leaves no stray newline behind. */
+@media screen and (scripting: enabled) {
+  .notes-code pre > code {
+    display: block;
+    width: max-content;
+    min-width: 100%;
+    white-space: normal;
+  }
+
+  .notes-code .line {
+    position: relative;
+    display: block;
+    min-height: 1lh;
+    white-space: pre;
+  }
+
+  .notes-code .line,
+  .notes-code-fold {
+    scroll-margin-block: var(--notes-trace-offset, 0px) var(--notes-control-height);
+  }
+
+  .notes-code .line[hidden='until-found'] {
+    min-height: 0;
+  }
+
+  .notes-code .line[hidden=''],
+  .notes-code .line[data-preview-end] ~ .line {
+    display: none;
+  }
+
+  .notes-code pre:has([data-fold-end]) {
+    padding-inline-start: calc(var(--notes-space-1) / 2);
+  }
+
+  .notes-code pre:has([data-fold-end]) .line {
+    padding-inline-start: var(--notes-control-height);
+  }
+
+  .notes-code .line[data-fold-close]:has([aria-expanded='false'])::after {
+    content: attr(data-fold-close);
+  }
+
+  .notes-code:has(> .notes-code-toggle:not([hidden])) pre {
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
+}
+
+.notes-code-fold,
+.notes-code-toggle {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--notes-radius-small);
+  background: transparent;
+  color: var(--notes-color-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* The chevron always sits in the gutter. When closed, the same button also
+   occupies the ellipsis at the end of the line. */
+.notes-code-fold[aria-expanded='true'],
+.notes-code .notes-code-fold svg {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: var(--notes-control-height);
+  height: 1lh;
+}
+
+.notes-code .notes-code-fold svg {
+  padding-inline: calc((var(--notes-control-height) - var(--notes-icon-size)) / 2);
+  border-radius: var(--notes-radius-small);
+}
+
+.notes-code-fold[aria-expanded='false'] path {
+  transform-origin: center;
+  rotate: -90deg;
+}
+
+.notes-code-fold[aria-expanded='false']::after {
+  content: '…';
+  margin-inline: calc(var(--notes-space-1) / 2);
+  padding-inline: var(--notes-space-1);
+  border-radius: var(--notes-radius-small);
+  background: var(--notes-color-pressed);
+}
+
+.notes-code-fold:hover svg {
+  color: var(--notes-color-ink);
+  background: var(--notes-color-hover);
+}
+
+.notes-code-fold:hover::after {
+  color: var(--notes-color-ink);
+  background: var(--notes-color-pressed-hover);
+}
+
+.notes-code-fold:focus-visible,
+.notes-code-toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+.notes-code-toggle:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--notes-space-1);
+  width: 100%;
+  height: var(--notes-control-height);
+  border: 1px solid var(--notes-color-line);
+  border-block-start: 0;
+  border-radius: 0 0 var(--notes-radius-large) var(--notes-radius-large);
+  background-color: var(--notes-color-panel);
+  font: 500 var(--notes-text-control) / 1 var(--__sl-font);
+}
+
+.notes-code-toggle:not([hidden]):hover {
+  background: var(--notes-color-code);
+  color: var(--notes-color-ink);
+}
+
+.notes-code-toggle[aria-expanded='true'] {
+  position: sticky;
+  bottom: 0;
+}
+
+.notes-code-toggle[aria-expanded='true'] svg {
+  rotate: 180deg;
+}
+
+.trace-file .notes-code-toggle:not([hidden]) {
+  border: 0;
+  border-block-start: 1px solid var(--notes-color-line);
+  border-radius: 0;
+}
+
 .notes-code-copy {
   position: absolute;
   top: var(--notes-space-1);
@@ -57,6 +196,8 @@
 }
 
 .notes-code-copy svg,
+.notes-code-fold svg,
+.notes-code-toggle svg,
 .trace-file svg,
 .trace-panel svg {
   flex: none;
@@ -408,7 +549,7 @@
   counter-increment: line;
   content: counter(line);
   display: inline-block;
-  min-width: 2ch;
+  min-width: max(2ch, var(--notes-line-number-width, 2ch));
   margin-inline-end: var(--notes-space-2);
   color: var(--notes-color-muted);
   font-size: var(--notes-text-control);
@@ -458,14 +599,24 @@
 }
 
 @media print {
+  .notes-code .line[hidden] {
+    display: inline;
+    content-visibility: visible;
+  }
+
+  .notes-code .notes-code-fold,
+  .notes-code .notes-code-toggle,
+  .notes-code .notes-code-copy {
+    display: none;
+  }
+
   .notes-trace {
     display: block;
     overflow: visible;
   }
 
   .notes-trace .trace-panel,
-  .trace-file summary svg,
-  .trace-file .notes-code-copy {
+  .trace-file summary svg {
     display: none;
   }
 
@@ -473,7 +624,7 @@
     content-visibility: visible;
   }
 
-  .trace-file pre {
+  .notes-code pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

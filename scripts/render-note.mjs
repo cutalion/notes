@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import remarkBreaks from 'remark-breaks';
 import { visit } from 'unist-util-visit';
 
+import { codeFolding } from './code-folds.mjs';
 import { remarkCodeTraces } from './code-trace.mjs';
 import { parseFrontmatter } from './content.mjs';
 import { hashFiles, writeFileAtomically } from './files.mjs';
@@ -17,6 +18,7 @@ import { remarkLocalLinks } from './links.mjs';
 import { configFile, dependencyRoot, notesRoot, options, outRoot, packageRoot, siteRoot } from './paths.mjs';
 
 const rendererFiles = [
+  'scripts/code-folds.mjs',
   'scripts/code-trace.mjs',
   'scripts/content.mjs',
   'scripts/files.mjs',
@@ -126,7 +128,7 @@ function rehypeCodeBlocks({ highlight }) {
 
     for (const { code, index, parent } of blocks) {
       const text = code.children.map((child) => child.value ?? '').join('').replace(/\n$/, '');
-      const highlighted = await highlight(text, codeLanguage(code));
+      const highlighted = await highlight(text, codeLanguage(code), [codeFolding]);
       parent.children[index] = { type: 'raw', value: `<div class="notes-code">${highlighted}${codeCopyButton}</div>` };
     }
   };

@@ -32,6 +32,9 @@ import Default from '@astrojs/starlight/components/Head.astro';
 </script>
 
 <script>
+  import { blockKey, foldedBlocks, rememberBlockFold } from '../block-state';
+  import { installCodeFolding } from '../code-folding';
+
   const sidebarWidths = {
     left: {
       storageKey: 'notes:leftSidebarWidth',
@@ -236,29 +239,6 @@ import Default from '@astrojs/starlight/components/Head.astro';
   }
 
   const foldedDiagramsKey = `notes:foldedDiagrams:${location.pathname}`;
-  function foldedBlocks(storageKey: string) {
-    try {
-      return new Set<string>(JSON.parse(localStorage.getItem(storageKey) ?? '[]'));
-    } catch {
-      return new Set<string>();
-    }
-  }
-
-  function rememberBlockFold(storageKey: string, key: string, folded: boolean) {
-    const all = foldedBlocks(storageKey);
-    if (all.has(key) === folded) return;
-    if (folded) all.add(key);
-    else all.delete(key);
-    if (all.size) localStorage.setItem(storageKey, JSON.stringify([...all]));
-    else localStorage.removeItem(storageKey);
-  }
-
-  // A changed diagram or excerpt opens again, even when the reader folded the old version.
-  function blockKey(source: string) {
-    let hash = 5381;
-    for (let index = 0; index < source.length; index += 1) hash = ((hash * 33) ^ source.charCodeAt(index)) >>> 0;
-    return hash.toString(36);
-  }
 
   function wrapMermaidDiagram(diagram: HTMLElement, resetLayout?: () => void) {
     if (!resetLayout) normalizeMermaidContrast(diagram);
@@ -772,8 +752,10 @@ import Default from '@astrojs/starlight/components/Head.astro';
       };
       for (const file of files) {
         const summary = file.querySelector('summary')!;
-        // The same file can occur twice in one trace, with a different fold at each call.
-        const key = `${summary.id}:${blockKey(file.textContent ?? '')}`;
+        // Each visit has its own fold. The preview button can change its label
+        // without changing the path or the code of this excerpt.
+        const source = file.querySelector('pre')?.textContent ?? '';
+        const key = `${summary.id}:${blockKey(summary.textContent + source)}`;
         file.open = !folded.has(key);
         file.addEventListener('toggle', () => rememberBlockFold(storageKey, key, !file.open));
         file.addEventListener('focusin', () => select(file));
@@ -830,9 +812,10 @@ import Default from '@astrojs/starlight/components/Head.astro';
   });
 
   document.addEventListener('DOMContentLoaded', () => {
+    installCodeCopy();
+    installCodeFolding();
     installSidebarSorting();
     installTreeTooltips();
-    installCodeCopy();
     installWideTables();
     installSectionFolding();
     installCodeTraces();

@@ -126,12 +126,14 @@ The header is thin and always on the screen. It holds what belongs to the whole 
 | The tree: sorting | Above the tree |
 | The note: "Copy page" and its menu | In the header, in the right group |
 | A section: folding | In the margin, to the left of its heading |
+| A group of lines in a code block | In the gutter, beside the first line |
+| A long code block | Below the preview, within reach at the bottom of the screen while reading the expanded block |
 | A block: the fold, the copy, and the zoom of a diagram | In the header of the block itself |
 
 Rules:
 
 - **The panel buttons stand on the side of their panel.** The tree button is the first on the left, and the contents button is the last on the right. They do not move away on scroll.
-- **One height inside a zone.** All buttons and fields in the header have one height, and all buttons in the note have one height.
+- **One height inside a zone.** All buttons and fields in the header have one height, and buttons in the note share another. The fold marks in code are one line high so adjacent targets never overlap.
 - **The height of a button** is about two and a half times the size of its text. An icon button is a square with a side equal to this height.
 - **An icon** is slightly taller than a capital letter of the adjacent text and has the same stroke width as the other icons.
 - **A quiet look by default.** Service buttons have no fill or have a thin border. They have no accent fill.
@@ -187,6 +189,8 @@ Code, diagrams, tables, and callouts are part of the text: they stand in the tex
 - **Into the margins only when needed.** A block that fits in the column stands in the column. A block in the margins is not wider than its content. Code, callouts, and quotes do not grow into the margins.
 - **On a narrow screen and in print** there are no margins, so only the first and the third steps remain.
 - **Inline code** is set in monospace slightly smaller than the text, on a quiet background that still shows the edges of the identifier. It does not increase the line height.
+- **Code folds** leave the opening line in place with an ellipsis and, when possible, the closing delimiter. Folding a group preserves the folds inside it. The copy button and printout include the complete code.
+- **Long code blocks** show the first twelve lines when there are more than sixteen. The button below the preview says how many more lines it can show. Folding a group brings later lines into the preview. When everything fits, the button disappears.
 - **A code trace** keeps excerpts in call order. The file header folds just that excerpt and holds its copy button and optional source link. Line numbers start at one for each excerpt and stay out of the clipboard. Explanations between calls stay visible when a file folds.
 - **The file tree of a trace** stays on the left while the reader scrolls, or above the code in a narrow column. A chain of folders without branches takes one row. Blue folders and outlined files help the reader scan the paths. Names take one line, with the full path in a tooltip. Call numbers distinguish repeated visits to a file. The reader can fold a branch, resize the tree up to half the trace width, or collapse the tree to give the code more room.
 - **A table** has no frame and no fill: a thin line separates the rows, and the column headings are set as captions, small and muted. The first and the last cells stand on the edges of the column, as the lines of text do.
@@ -214,7 +218,7 @@ Behaviour:
 
 - **The width of the panels** changes when the reader drags the border. The border looks like an ordinary thin line, and the cursor tells that it can be dragged.
 - **Width limits.** A panel cannot be narrowed until it is unreadable, or widened until it is wider than the text column.
-- **Memory.** The pinning of the panels, their width, the width of the text column, and the sort order persist between notes. Each note remembers which sections, diagrams, file trees, and excerpts the reader folded.
+- **Memory.** The pinning of the panels, their width, the width of the text column, and the sort order persist between notes. Each note remembers which sections, diagrams, file trees, excerpts, and groups of lines the reader folded. It also remembers which previews they expanded.
 - **Motion.** Only the appearance and disappearance of layers is animated, briefly. The text of the note does not shift.
 - **Keyboard.** Everything that opens with the mouse also opens from the keyboard.
 
