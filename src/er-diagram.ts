@@ -2,7 +2,7 @@ import { dia, g, shapes } from '@joint/core';
 import ELK, { type ElkPoint, type ElkNode } from 'elkjs/lib/elk-api.js';
 import workerUrl from 'elkjs/lib/elk-worker.min.js?url';
 import type { EntityNode } from 'mermaid/dist/diagrams/er/erTypes.js';
-import { detourRouter, fixedRoute, labelOffset, route, separateBends } from './er-routing';
+import { detourRouter, fixedRoute, initialSeparation, labelOffset, route, separateBends } from './er-routing';
 
 interface Relationship {
   id: string;
@@ -237,8 +237,8 @@ function positionLabels(connections: Connection[], paper: dia.Paper, boxes: dia.
 }
 
 // Keep readers' table positions when the routing rules change. Reusing older
-// paths would also bring back the crowded markers on those tables.
-const routingVersion = 2;
+// paths would also bring back crossings introduced by a small move.
+const routingVersion = 3;
 function savedLayout(key: string): { positions: Record<string, ElkPoint>; routes?: Record<string, SavedRoute> } {
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {};
@@ -371,18 +371,38 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     }
   }
 
+  function drawInitial(connection: Connection, points = connection.initial) {
+    draw(connection, points);
+    const { link } = connection;
+    const label = link.label(0);
+    if (label) link.label(0, { position: { distance: label.preferred, offset: { x: 0, y: 0 } } });
+  }
+
+  const initialEnds = connections.flatMap(({ initial }) => [initial[0], initial[initial.length - 1]]);
+  const nudgeDistance = 40;
+  const across = direction === 'LR' || direction === 'RL' ? 'y' : 'x';
+  const inOriginalLane = (id: string) => Math.abs(current.get(id)![across] - initialBounds.get(id)![across]) < nudgeDistance;
+
   // A table may briefly cross another relationship on the way to its destination.
   // Give it back its previous path as soon as the table has passed.
   const displaced = new Map<Connection, SavedRoute>();
   let dragStart: g.Rect | undefined;
   function update(active?: dia.Element) {
     const before = current;
+    // JointJS snaps a drag to whole units, but ELK can place a box between them.
+    if (active && active.position().equals(initialBounds.get(active.id)!.origin().snapToGrid(1))) place(active);
     current = bounds();
     if (active && before.get(active.id)!.equals(current.get(active.id)!)) return;
+    if (active && current.get(active.id)!.equals(initialBounds.get(active.id)!) && !movedBoxes().length) {
+      displaced.clear();
+      for (const connection of connections) drawInitial(connection);
+      return;
+    }
     const moved = active ? [active] : movedBoxes();
     const travel = active ? active.position().distance(before.get(active.id)!) : Infinity;
-    // Picking up a table again shouldn't immediately undo the bends of a saved layout.
-    const nudge = !!active && travel < 16 && active.position().distance(dragStart ?? initialBounds.get(active.id)!) < 40;
+    // A fast pointer can cover an entire nudge in one event.
+    const nudge = !!active && active.position().distance(dragStart ?? initialBounds.get(active.id)!) < nudgeDistance;
+    const hasMovedEnd = ({ start, end }: Relationship) => moved.some(({ id }) => start === id || end === id);
     const obstacles = moved.map((box) => box.getBBox().inflate(4));
     const blocked = (points: ElkPoint[]) => {
       const line = new g.Polyline(points);
@@ -398,7 +418,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     }
     for (const connection of connections) {
       const { edge } = connection;
-      const attached = moved.some((box) => edge.start === box.id || edge.end === box.id);
+      const attached = hasMovedEnd(edge);
       const prior = displaced.get(connection);
       if (prior && !blocked(prior.points)) {
         restore(connection, prior);
@@ -414,15 +434,22 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     const router = detourRouter(current.values(), page);
     for (const connection of changed) {
       const { link, edge, points } = connection;
-      const attached = active && (edge.start === active.id || edge.end === active.id);
-      const previous = attached ? {
-        points, boxes: before, nudge, travel,
+      // Moving along a column (or row) should keep ELK's spacing as long as
+      // the bends still fit, even after a detour put a line on another side.
+      const attached = hasMovedEnd(edge);
+      const aligned = attached && inOriginalLane(edge.start) && inOriginalLane(edge.end);
+      const previous = aligned || (active && attached) ? {
+        points: aligned ? connection.initial : points,
+        boxes: aligned ? initialBounds : before,
+        nudge: aligned || nudge, travel,
+        separation: aligned ? initialSeparation(connection.initial, initialEnds) : undefined,
         startSpace: markerLength(edge.arrowTypeStart) + 2, endSpace: markerLength(edge.arrowTypeEnd) + 2,
       } : undefined;
       const result = route(link, paper, current, used, router, previous);
-      if (!nudge) separateBends(result, paths, current, travel);
-      draw(connection, result);
-      if (!attached || travel > 24) fresh.add(connection);
+      if (!previous?.nudge) separateBends(result, paths, current, travel);
+      if (aligned) drawInitial(connection, result);
+      else draw(connection, result);
+      if (!previous || (!previous.nudge && travel > 24)) fresh.add(connection);
       reserve(result);
     }
     positionLabels(connections, paper, boxes, page, changed, fresh);
@@ -477,12 +504,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
   return () => {
     for (const box of boxes) place(box);
     current = bounds();
-    for (const connection of connections) {
-      const { link, initial } = connection;
-      draw(connection, initial);
-      const label = link.label(0);
-      if (label) link.label(0, { position: { distance: label.preferred, offset: { x: 0, y: 0 } } });
-    }
+    for (const connection of connections) drawInitial(connection);
     save();
   };
 }

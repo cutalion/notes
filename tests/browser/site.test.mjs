@@ -310,6 +310,106 @@ test('moving Country below Business flips both ends and keeps the crow’s foot 
   await page.close();
 });
 
+async function checkBranches(block) {
+  const crossings = await block.locator('.joint-link').evaluateAll((links) => {
+    const lines = links.map((link) => link.querySelector('[joint-selector="line"]'));
+    return lines.flatMap((line, i) => {
+      const length = line.getTotalLength();
+      const others = lines.slice(i + 1);
+      for (let at = 0; at < length; at++) {
+        const point = line.getPointAtLength(at);
+        const other = others.find((path) => path.isPointInStroke(point));
+        if (other) return [[links[i].textContent, other.closest('.joint-link').textContent]];
+      }
+      return [];
+    });
+  });
+  assert.deepEqual(crossings, []);
+  await checkVisibleLabels(block);
+}
+
+test('moving ProviderRequest keeps its branches apart and moving it back restores the lines and labels', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.goto(`${baseUrl}/guide/provider-requests/`);
+  const block = page.locator('.mermaid-block').first();
+  const table = block.locator('[data-entity="ProviderRequest"]');
+  const links = block.locator('.joint-link');
+  const snapshot = () => links.evaluateAll((links) => links.map((link) => [
+    link.querySelector('[joint-selector="line"]').getAttribute('d'),
+    link.querySelector('.label').getAttribute('transform'),
+  ]));
+  await table.waitFor();
+  const initial = await snapshot();
+  await dragEntity(page, table, 4, 16, () => checkBranches(block));
+  await checkBranches(block);
+  const moved = await snapshot();
+  await page.reload();
+  await table.waitFor();
+  assert.deepEqual(await snapshot(), moved);
+
+  // The older router could save the bend to SupportRequest below the one to Answer.
+  await links.filter({ hasText: 'is collected in' }).evaluate((link) => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith('notes:er:'));
+    const layout = JSON.parse(localStorage.getItem(key));
+    layout.routingVersion = 2;
+    const { points } = layout.routes[link.getAttribute('model-id')];
+    for (const point of points.slice(1, -1)) point.y += 20;
+    localStorage.setItem(key, JSON.stringify(layout));
+  });
+  await page.reload();
+  await table.waitFor();
+  assert.deepEqual(await snapshot(), moved);
+  await dragEntity(page, table, -4, -16, () => checkBranches(block));
+  assert.deepEqual(await snapshot(), initial);
+
+  // A single large step can otherwise switch one branch to the side of the table.
+  await table.press('Shift+ArrowDown');
+  await checkBranches(block);
+  await table.press('Shift+ArrowDown');
+  await checkBranches(block);
+  await table.press('Shift+ArrowUp');
+  await table.press('Shift+ArrowUp');
+  assert.deepEqual(await snapshot(), initial);
+
+  // Take the box far enough sideways to switch sides, then come back.
+  await dragEntity(page, table, 160, 0);
+  await dragEntity(page, table, -156, 16);
+  assert.deepEqual(await snapshot(), moved);
+  await dragEntity(page, table, -4, -16);
+  assert.deepEqual(await snapshot(), initial);
+
+  const support = block.locator('[data-entity="SupportRequest"]');
+  await support.press('ArrowRight');
+  await checkBranches(block);
+  await support.press('ArrowLeft');
+  assert.deepEqual(await snapshot(), initial);
+  await page.close();
+});
+
+test('the connections on a short side stay in order when a table moves out of line', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.goto(`${baseUrl}/guide/provider-requests/`);
+  const block = page.locator('.mermaid-block').nth(1);
+  const table = block.locator('[data-entity="ProviderRequest"]');
+  const starts = () => table.evaluate((element) => {
+    const box = element.querySelector('rect').getBoundingClientRect();
+    const lines = element.ownerSVGElement.querySelectorAll('.joint-link [joint-selector="line"]');
+    return [...lines].map((line) => {
+      const p = line.getPointAtLength(0).matrixTransform(line.getScreenCTM());
+      return [Math.round(p.x - box.right), Math.round(p.y - box.top)];
+    });
+  });
+  const initial = await starts();
+  assert.equal(initial.length, 3);
+  await table.press('ArrowRight');
+  assert.deepEqual(await starts(), initial);
+  await checkBranches(block);
+  await table.press('ArrowUp');
+  assert.deepEqual(await starts(), initial);
+  await checkBranches(block);
+  await page.close();
+});
+
 test('nudging any banking table keeps unrelated lines still and nearby bends and labels close', async () => {
   const page = await browser.newPage({ viewport: { width: 2020, height: 1870 } });
   await page.goto(`${baseUrl}/guide/banking-profiles/`);

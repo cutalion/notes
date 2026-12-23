@@ -10,6 +10,7 @@ interface PreviousRoute {
   nudge: boolean;
   startSpace: number;
   endSpace: number;
+  separation?: number;
 }
 
 // The nearest free point is either the preferred point or an end of an excluded interval.
@@ -48,6 +49,18 @@ const minSeparation = 16;
 const clearances = [[40, 88], [40, 80], [36, 64], [32, 48], [24, 40], [20, 32], [16, 24], [minInset, minSeparation]];
 const slide = (prior: number, target: number, travel: number) =>
   Math.max(prior - travel, Math.min(prior + travel, target));
+
+// ELK can fit more markers on a short side than the interactive router would
+// choose. Keep that spacing while the same lines still fit there.
+export function initialSeparation(points: Point[], ends: Point[]) {
+  let gap = minSeparation;
+  for (const point of [points[0], points[points.length - 1]]) {
+    for (const end of ends) {
+      if (point !== end) gap = Math.min(gap, Math.hypot(point.x - end.x, point.y - end.y));
+    }
+  }
+  return gap;
+}
 
 function lane(low: number, high: number, preferred: number, marks: number[], obstacles: Interval[] = []) {
   if (high - low < 2 * minInset) return;
@@ -95,10 +108,12 @@ function straight(a: g.Rect, b: g.Rect, obstacles: g.Rect[], used: Point[], prev
   let value;
   if (previous?.points.length === 2 && previous.points[0][across] === previous.points[1][across]) {
     const prior = previous.points[0][across];
-    const target = lane(low, high, slide(prior, preferred, previous.travel), marks, blocked);
+    const target = previous.nudge ? prior : lane(low, high, slide(prior, preferred, previous.travel), marks, blocked);
     if (target === undefined) return;
-    const limits = marks.map((p): Interval => [p - minSeparation, p + minSeparation]);
-    value = nearest(low + minInset, high - minInset, slide(prior, target, previous.travel), blocked.concat(limits));
+    const separation = previous.separation ?? minSeparation;
+    const inset = Math.min(minInset, separation);
+    const limits = marks.map((p): Interval => [p - separation, p + separation]);
+    value = nearest(low + inset, high - inset, slide(prior, target, previous.travel), blocked.concat(limits));
   } else value = lane(low, high, preferred, marks, blocked);
   if (value === undefined) return;
   const point = (position: number) => horizontal ? { x: position, y: value } : { x: value, y: position };
@@ -120,29 +135,55 @@ export function fixedRoute(from: string, to: string, boxes: Bounds, points: Poin
   };
 }
 
-// Only the segment next to the moving box and its adjoining bend need to move.
-// Keep their orientation until a segment doubles back or runs into a box.
+// Keep the order of the bends until a segment doubles back or runs into a box.
 function stretch(route: PreviousRoute, a: g.Rect, b: g.Rect, beforeA: g.Rect, beforeB: g.Rect, obstacles: g.Rect[], used: Point[]) {
-  const { points: previous, startSpace, endSpace } = route;
-  if (previous.length < 3) return;
+  const { startSpace, endSpace } = route;
+  let previous = route.points;
+  if (previous.length === 2) {
+    // A packed side has no room to slide a straight line past its neighbours.
+    // Let it bend halfway across the gap when its ends move out of line.
+    if ((route.separation ?? minSeparation) >= minSeparation) return;
+    const [start, end] = previous;
+    const across = start.x === end.x ? 'x' : 'y';
+    if (a[across] - beforeA[across] === b[across] - beforeB[across]) return;
+    const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+    previous = [start, mid, mid, end];
+  }
   const points = previous.map(({ x, y }) => ({ x, y }));
   function move(i: number, next: number, dx: number, dy: number) {
     if (!dx && !dy) return;
     const end = points[i];
     const bend = points[next];
-    const axis = Math.abs(end.x - bend.x) < 1 ? 'y' : 'x';
-    const direction = Math.sign(bend[axis] - end[axis]);
-    if (axis === 'y') bend.x += dx;
-    else bend.y += dy;
+    const axis = Math.abs(previous[i].x - previous[next].x) < 1 ? 'y' : 'x';
+    const across = axis === 'x' ? 'y' : 'x';
     end.x += dx;
     end.y += dy;
-    // A bar needs less space than a crow's foot with a circle. Let the crossbar
-    // slide between the two markers as the tables get closer together.
-    const space = Math.min(i === 0 ? startSpace : endSpace, Math.abs(previous[next][axis] - previous[i][axis]));
-    if (points.length >= 4 && direction * (bend[axis] - end[axis]) < space) {
-      bend[axis] = end[axis] + direction * space;
-      points[2 * next - i][axis] = bend[axis];
+    bend[across] = end[across];
+    if (points.length < 4) return;
+
+    const step = next - i;
+    const turn = next + step;
+    const after = turn + step;
+    // A short jog at the end of a long run can double back after just one
+    // pixel. Keep its two bends together while the longer run has room.
+    if (route.nudge && points.length >= 6 && Math.abs(previous[next][across] - previous[turn][across]) < minInset) {
+      points[turn][across] += end[across] - previous[i][across];
+      points[after][across] = points[turn][across];
     }
+
+    // Let each crossbar follow the nearer end. Otherwise a crow's foot can
+    // push its bend past the next line's shorter marker as the gap closes.
+    const distance = previous[next][axis] - previous[i][axis];
+    const direction = Math.sign(distance);
+    const length = Math.abs(distance);
+    const other = Math.abs(previous[after][axis] - previous[turn][axis]);
+    const space = Math.min(i === 0 ? startSpace : endSpace, length);
+    if (route.nudge && length < other) {
+      bend[axis] = end[axis] + distance;
+    } else if (direction * (bend[axis] - end[axis]) < space) {
+      bend[axis] = end[axis] + direction * space;
+    }
+    points[turn][axis] = bend[axis];
   }
   if (a === b) {
     for (const p of points) {
@@ -264,7 +305,8 @@ export function route(link: dia.Link, paper: dia.Paper, boxes: Bounds, used: Poi
   const saving = 80;
   if (previous && (!direct || previous.nudge)) {
     const path = stretch(previous, a, b, previous.boxes.get(from)!, previous.boxes.get(to)!, obstacles, used);
-    const clear = (end: Point) => used.every((p) => Math.hypot(p.x - end.x, p.y - end.y) >= minSeparation);
+    const clear = (end: Point) => used.every((p) =>
+      Math.hypot(p.x - end.x, p.y - end.y) >= (previous.separation ?? minSeparation));
     if (path && clear(path[0]) && clear(path[path.length - 1]) && path.every((p) => router.page.containsPoint(p))) {
       // Once a table has travelled past its neighbour, stretching can leave a
       // long detour. Switch only if a new path actually saves a substantial bend.
