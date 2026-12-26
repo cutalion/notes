@@ -95,7 +95,9 @@ The browser remembers your choices for each example until its code changes. **Co
 
 ### Move entities in an ER diagram
 
-In a Mermaid `erDiagram`, drag a box or focus it and use the arrow keys. Hold Shift for larger steps. Connections switch sides as you move the box. Line up two boxes horizontally or vertically for a straight connection when the space between them is clear. When zoomed in, drag the background to pan.
+In a Mermaid `erDiagram`, drag a box or focus it and use the arrow keys. Hold Shift for larger steps. Move a box past any edge and the diagram grows to make room. Move it back and the extra space goes away.
+
+Zoom out to spread boxes across the empty space around the diagram. Drag the background to pan. Connections switch sides as you move a box. Line up two boxes horizontally or vertically for a straight connection when the space between them is clear.
 
 Connections spread out along the edges and leave room at the corners when space allows. Small movements keep the branches in order where possible. Other lines stay in place unless the box gets in their way. When you put the boxes back in their original positions, the lines and labels return too. The browser remembers the boxes, lines, and labels for each version of the diagram in this note.
 
@@ -108,7 +110,7 @@ cd tests/fixture
 node ../../bin/notes.mjs serve
 ```
 
-Open **Banking profiles** under **guide**. Move **Business** a little to the right, then drag **BusinessRelationship** between **User** and **Business** [to connect all three in a row](.github/screenshots/banking-profiles.png). Try moving **Country** below **Business** to see the connection flip.
+Open **Banking profiles** under **guide**. Drag **Business** past the right edge, then put **BusinessRelationship** between **User** and **Business** [to connect all three in a row](.github/screenshots/banking-profiles.png). Try moving **Country** from above **Business** to below it to see the connection flip.
 
 This demo uses JointJS for plain ER diagrams and supports `stroke` and `stroke-width` on entities. Diagrams with groups or other entity styles use the standard Mermaid renderer.
 

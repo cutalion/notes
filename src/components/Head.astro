@@ -34,6 +34,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
 <script>
   import { blockKey, foldedBlocks, rememberBlockFold } from '../block-state';
   import { installCodeFolding } from '../code-folding';
+  import type { ERLayout } from '../er-diagram';
 
   const sidebarWidths = {
     left: {
@@ -240,8 +241,8 @@ import Default from '@astrojs/starlight/components/Head.astro';
 
   const foldedDiagramsKey = `notes:foldedDiagrams:${location.pathname}`;
 
-  function wrapMermaidDiagram(diagram: HTMLElement, resetLayout?: () => void) {
-    if (!resetLayout) normalizeMermaidContrast(diagram);
+  function wrapMermaidDiagram(diagram: HTMLElement, er?: ERLayout) {
+    if (!er) normalizeMermaidContrast(diagram);
     if (diagram.closest('.mermaid-viewport')) return;
 
     // The block is a frame with its own thin header: the caption on the left, the tools on the right.
@@ -281,7 +282,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
       ['fit-width', icon('<path d="M2 5v14M22 5v14M5 12h14m-4-4 4 4-4 4M9 8l-4 4 4 4"/>'), 'Fit width'],
       ['fullscreen', icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'), 'Toggle full screen'],
     ];
-    if (resetLayout) controls.splice(1, 0, ['layout', icon('<path d="M3 11a9 9 0 1 1 3 8M3 5v6h6"/>'), 'Reset layout']);
+    if (er) controls.splice(1, 0, ['layout', icon('<path d="M3 11a9 9 0 1 1 3 8M3 5v6h6"/>'), 'Reset layout']);
     for (const [action, content, label] of controls) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -306,9 +307,12 @@ import Default from '@astrojs/starlight/components/Head.astro';
     let fitX = 0;
     let dragOrigin: { x: number; y: number } | undefined;
 
-    const draw = () => {
+    const positionPane = () => {
       pane.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
-      const zoomed = scale !== fitScale || offsetX !== fitX || offsetY !== 0;
+    };
+    const draw = () => {
+      positionPane();
+      const zoomed = scale !== fitScale || offsetX !== fitX || offsetY !== 0 || !!pane.style.width;
       viewport.classList.toggle('is-zoomed', zoomed);
       widthButton.setAttribute('aria-pressed', String(block.hasAttribute('data-fit-width') && !zoomed));
     };
@@ -321,6 +325,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
       // Measure at the natural size, with the transform transition off so the old transform does not leak in.
       pane.style.transition = 'none';
       pane.style.transform = '';
+      pane.style.width = '';
       viewport.style.height = '';
       // Mermaid shrinks a picture to the width it gets. A picture that is wider than the column
       // at its natural size takes the margins of the column first, and shrinks only after that.
@@ -334,7 +339,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
       const tall = parseFloat(frame.paddingTop) + parseFloat(frame.paddingBottom) + box.height;
       const fitWidth = block.hasAttribute('data-fit-width');
       // ER tables have small field names. Let them use the available width in the note.
-      const fitHeight = !fitWidth && (!resetLayout || isFullscreen);
+      const fitHeight = !fitWidth && (!er || isFullscreen);
       const heightScale = !fitHeight ? 1 : Math.min(1, window.innerHeight * 0.8 / tall);
       const natural = Math.ceil(box.width * heightScale + around);
       if (!isFullscreen && block.parentElement?.matches('.sl-markdown-content') && natural > block.offsetWidth + 8) {
@@ -342,11 +347,12 @@ import Default from '@astrojs/starlight/components/Head.astro';
         block.dataset.wide = '';
       }
       const rect = svg.getBoundingClientRect();
+      const paneRect = pane.getBoundingClientRect();
       // The SVG may already sit centered inside the pane; translate relative to that position.
-      const svgLeft = rect.left - pane.getBoundingClientRect().left;
+      const svgLeft = rect.left - paneRect.left;
       const maxHeight = isFullscreen ? viewport.clientHeight : window.innerHeight * 0.8;
       // In the note the pane also holds the padding around the picture, and all of it must fit.
-      const height = isFullscreen ? rect.height : pane.getBoundingClientRect().height;
+      const height = isFullscreen ? rect.height : paneRect.height;
       fitScale = !fitHeight ? 1 : Math.min(1, maxHeight / height, viewport.clientWidth / rect.width);
       if (!isFullscreen && fitScale < 1) viewport.style.height = `${Math.ceil(height * fitScale)}px`;
       fitX = (viewport.clientWidth - rect.width * fitScale) / 2 - svgLeft * fitScale;
@@ -355,6 +361,33 @@ import Default from '@astrojs/starlight/components/Head.astro';
       offsetY = 0;
       draw();
       pane.style.transition = '';
+
+      if (er) {
+        // JointJS measures each pointer move in SVG coordinates. Keep the scale
+        // and the screen position of (0, 0) fixed as the viewBox grows on any side.
+        const unit = rect.width / box.width;
+        const margins = paneRect.width - rect.width;
+        let { x, y } = box;
+        er.onResize = (dragging) => {
+          const zoomed = viewport.classList.contains('is-zoomed');
+          block.toggleAttribute('data-er-resizing', dragging && !zoomed && !isFullscreen);
+          if (!dragging && !zoomed) return fit();
+          // The text below the frame can wait until the reader drops the table.
+          if (!isFullscreen && !zoomed) viewport.style.height = `${paneRect.height}px`;
+          pane.style.transition = 'none';
+          pane.style.width = `${margins + box.width * unit}px`;
+          offsetX += (box.x - x) * unit * scale;
+          offsetY += (box.y - y) * unit * scale;
+          x = box.x;
+          y = box.y;
+          positionPane();
+          if (!dragging) {
+            // Apply the new origin before turning zoom animations back on.
+            pane.getBoundingClientRect();
+            pane.style.transition = '';
+          }
+        };
+      }
     };
     const setFitWidth = (enabled: boolean) => {
       block.toggleAttribute('data-fit-width', enabled);
@@ -362,7 +395,10 @@ import Default from '@astrojs/starlight/components/Head.astro';
       fit();
     };
     const zoomAt = (nextScale: number, x: number, y: number) => {
-      const bounded = Math.min(8, Math.max(0.4, nextScale));
+      // A growing drawing can already be below 40% when it fits. Leave room
+      // to zoom out around it, even after dragging a table farther away.
+      const whole = Math.min(1, viewport.clientWidth / pane.clientWidth, viewport.clientHeight / pane.clientHeight);
+      const bounded = Math.min(8, Math.max(Math.min(scale, 0.4 * whole), nextScale));
       offsetX = x - ((x - offsetX) * bounded / scale);
       offsetY = y - ((y - offsetY) * bounded / scale);
       scale = bounded;
@@ -371,8 +407,8 @@ import Default from '@astrojs/starlight/components/Head.astro';
     const localPoint = (event: MouseEvent | WheelEvent) => {
       const bounds = viewport.getBoundingClientRect();
       return [
-        event.clientX - bounds.left - pane.offsetLeft,
-        event.clientY - bounds.top - pane.offsetTop,
+        event.clientX - bounds.left + viewport.scrollLeft - pane.offsetLeft,
+        event.clientY - bounds.top + viewport.scrollTop - pane.offsetTop,
       ] as const;
     };
 
@@ -395,7 +431,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
       scale = rendered.a;
       offsetX = rendered.e;
       offsetY = rendered.f;
-      pane.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
+      positionPane();
       dragOrigin = { x: event.clientX - offsetX, y: event.clientY - offsetY };
       viewport.setPointerCapture(event.pointerId);
       viewport.classList.add('is-dragging');
@@ -417,11 +453,11 @@ import Default from '@astrojs/starlight/components/Head.astro';
       if (!button) return;
       // The source goes to the clipboard in its code fence, ready for another note or a chat.
       if (button.dataset.mermaidAction === 'copy') copyText(button, `\`\`\`mermaid\n${source}\n\`\`\``);
-      const centerX = pane.clientWidth / 2;
-      const centerY = pane.clientHeight / 2;
+      const centerX = viewport.scrollLeft + viewport.clientWidth / 2;
+      const centerY = viewport.scrollTop + viewport.clientHeight / 2;
       if (button.dataset.mermaidAction === 'in') zoomAt(scale * 1.4, centerX, centerY);
       if (button.dataset.mermaidAction === 'out') zoomAt(scale / 1.4, centerX, centerY);
-      if (button.dataset.mermaidAction === 'layout') resetLayout?.();
+      if (button.dataset.mermaidAction === 'layout') er?.reset();
       if (button.dataset.mermaidAction === 'reset') setFitWidth(false);
       if (button === widthButton) setFitWidth(button.getAttribute('aria-pressed') !== 'true');
       if (button.dataset.mermaidAction === 'fullscreen') {
@@ -485,21 +521,21 @@ import Default from '@astrojs/starlight/components/Head.astro';
       diagram.dataset.diagram ??= diagram.textContent ?? '';
       const id = `mermaid-${Math.random().toString(36).slice(2, 11)}`;
       delete diagram.dataset.notesError;
-      let resetLayout: (() => void) | undefined;
+      let er: ERLayout | undefined;
       try {
         if (mermaid.detectType(diagram.dataset.diagram) === 'er') {
           try {
             const { drawER } = await import('../er-diagram');
             const { db } = await mermaid.mermaidAPI.getDiagramFromText(diagram.dataset.diagram);
             const hash = blockKey(diagram.dataset.notesSource ?? diagram.dataset.diagram);
-            resetLayout = await drawER(diagram, db.getData(), `notes:er:${location.pathname}:${hash}`);
+            er = await drawER(diagram, db.getData(), `notes:er:${location.pathname}:${hash}`);
           } catch (error) {
             // A change to Mermaid's internal ER model must leave the standard renderer usable.
             console.warn('Falling back to Mermaid for this ER diagram', error);
             delete diagram.dataset.notesEr;
           }
         }
-        if (!resetLayout) diagram.innerHTML = (await mermaid.render(id, diagram.dataset.diagram)).svg;
+        if (!er) diagram.innerHTML = (await mermaid.render(id, diagram.dataset.diagram)).svg;
       } catch (error) {
         console.error(error);
         diagram.textContent = `Error rendering diagram: ${error instanceof Error ? error.message : error}`;
@@ -508,7 +544,7 @@ import Default from '@astrojs/starlight/components/Head.astro';
         document.getElementById(`d${id}`)?.remove();
       }
       diagram.dataset.processed = 'true';
-      if (diagram.querySelector('svg')) wrapMermaidDiagram(diagram, resetLayout);
+      if (diagram.querySelector('svg')) wrapMermaidDiagram(diagram, er);
     }
   }
 

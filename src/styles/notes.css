@@ -1236,6 +1236,23 @@ pre.mermaid svg {
   user-select: none;
 }
 
+/* A table can cross the frame before the resized diagram fits back into the
+   note. Let the drawing follow it without adding a scrollbar to the page. */
+.main-pane:has(.mermaid-block[data-er-resizing]) {
+  overflow: clip;
+}
+
+.mermaid-block[data-er-resizing],
+.mermaid-block[data-er-resizing] .mermaid-viewport {
+  overflow: visible;
+}
+
+.mermaid-block[data-er-resizing] .mermaid-pane {
+  background: var(--notes-color-panel);
+  border-radius: var(--notes-radius-large);
+  outline: 1px solid var(--notes-color-line);
+}
+
 .mermaid-block:not([data-fit-width]) .joint-paper {
   max-width: var(--notes-er-width);
 }

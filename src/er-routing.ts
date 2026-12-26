@@ -24,13 +24,15 @@ function nearest(low: number, high: number, preferred: number, blocked: Interval
 // other labels. Each free region starts or ends at one of their borders.
 export function labelOffset(mid: Point, w: number, h: number, occupied: g.Rect[], page: g.Rect, padding = 6) {
   const areas = occupied.map((rect) => rect.clone().inflate(w / 2 + padding, h / 2 + padding));
-  const rows = [mid.y, h / 2, page.height - h / 2, ...areas.flatMap((area) => [area.y, area.corner().y])];
+  const inset = page.clone().inflate(-w / 2, -h / 2);
+  const corner = inset.corner();
+  const rows = [mid.y, inset.y, corner.y, ...areas.flatMap((area) => [area.y, area.corner().y])];
   let best = Infinity;
   let offset;
   for (const y of rows) {
-    if (y < h / 2 || y > page.height - h / 2 || Math.abs(y - mid.y) >= best) continue;
+    if (y < inset.y || y > corner.y || Math.abs(y - mid.y) >= best) continue;
     const blocked = areas.filter((area) => area.y < y && area.corner().y > y);
-    const x = nearest(w / 2, page.width - w / 2, mid.x, blocked.map((area) => [area.x, area.corner().x]));
+    const x = nearest(inset.x, corner.x, mid.x, blocked.map((area) => [area.x, area.corner().x]));
     if (x === undefined) continue;
     // Prefer a label aligned with the gap over a diagonal offset.
     const distance = Math.abs(x - mid.x) + Math.abs(y - mid.y);

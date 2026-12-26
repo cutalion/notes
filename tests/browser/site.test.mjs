@@ -240,6 +240,99 @@ test('in full screen the whole ER diagram fits and a zoomed entity moves separat
   await page.close();
 });
 
+test('dragging past all four edges of a zoomed-out ER diagram grows the pane without moving the other tables', async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1080 }, colorScheme: 'light' });
+  await page.goto(`${baseUrl}/guide/provider-requests/`);
+  const block = page.locator('.mermaid-block').first();
+  const pane = block.locator('.mermaid-pane');
+  const user = block.locator('[data-entity="User"]');
+  const provider = block.locator('[data-entity="ProviderRequest"]');
+  const support = block.locator('[data-entity="SupportRequest"]');
+  const snapshot = () => block.locator('pre svg').evaluate((svg) => ({
+    page: svg.getAttribute('viewBox'),
+    positions: [...svg.querySelectorAll('.joint-element, .label')].map((el) => el.getAttribute('transform')),
+    paths: [...svg.querySelectorAll('[joint-selector="line"]')].map((el) => el.getAttribute('d')),
+  }));
+  const initial = await snapshot();
+  await block.getByRole('button', { name: 'Toggle full screen' }).click();
+  await page.waitForFunction(() => document.fullscreenElement);
+  await block.getByRole('button', { name: 'Fit width' }).click();
+  for (let i = 0; i < 3; i++) await block.getByRole('button', { name: 'Zoom out' }).click();
+  await pane.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+  const before = await pane.boundingBox();
+  const fixed = await provider.boundingBox();
+  const checkDrawing = async () => {
+    const rect = await provider.boundingBox();
+    assert.ok(Math.abs(rect.x - fixed.x) < 1 && Math.abs(rect.y - fixed.y) < 1 && Math.abs(rect.width - fixed.width) < 1);
+    const clipped = await block.locator('pre svg').evaluate((svg) => {
+      const frame = svg.getBoundingClientRect();
+      return [...svg.querySelectorAll('.joint-element, .joint-link')].filter((el) => {
+        const box = el.getBoundingClientRect();
+        return box.left < frame.left || box.right > frame.right || box.top < frame.top || box.bottom > frame.bottom;
+      }).map((el) => el.textContent);
+    });
+    assert.deepEqual(clipped, []);
+  };
+  await dragEntity(page, user, -280, -135, checkDrawing);
+  const left = await pane.boundingBox();
+  assert.ok(left.x < before.x && left.y < before.y);
+  await dragEntity(page, support, 247, 156, checkDrawing);
+  const both = await pane.boundingBox();
+  assert.ok(both.width > left.width && both.height > left.height);
+  await checkDrawing();
+  await checkVisibleLabels(block);
+  const expanded = await snapshot();
+  // The reader can make room for another move even after reaching the previous zoom limit.
+  await block.getByRole('button', { name: 'Zoom out' }).click();
+  await pane.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+  const smaller = await pane.boundingBox();
+  assert.ok(smaller.width < both.width);
+  const ratio = smaller.width / both.width;
+  const center = page.viewportSize().width / 2;
+  assert.ok(Math.abs(smaller.x - center - (both.x - center) * ratio) < 1);
+  await block.getByRole('button', { name: 'Reset pan and zoom' }).click();
+  assert.deepEqual(await snapshot(), expanded);
+  await page.reload();
+  assert.deepEqual(await snapshot(), expanded);
+  await block.getByRole('button', { name: 'Reset layout' }).click();
+  assert.deepEqual(await snapshot(), initial);
+  await page.close();
+});
+
+test('an ER table stays visible past the frame and the note fits the new layout after a drop or an arrow key', async () => {
+  const page = await browser.newPage({ viewport: { width: 1660, height: 1200 }, colorScheme: 'dark' });
+  await page.goto(`${baseUrl}/guide/provider-requests/`);
+  const block = page.locator('.mermaid-block').first();
+  const table = block.locator('[data-entity="SupportRequest"]');
+  await table.waitFor();
+  const frame = await block.boundingBox();
+  await table.hover();
+  await page.mouse.down();
+  const x = frame.x + frame.width + 100;
+  const y = frame.y + frame.height + 50;
+  await page.mouse.move(x, y, { steps: 8 });
+  assert.ok(await table.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), { x, y }));
+  await page.mouse.up();
+  const expanded = await block.boundingBox();
+  assert.ok(expanded.width > frame.width && expanded.height > frame.height);
+  await table.press('Shift+ArrowRight');
+  await table.press('Shift+ArrowDown');
+  const further = await block.boundingBox();
+  assert.equal(further.width, expanded.width + 32);
+  assert.equal(further.height, expanded.height + 32);
+  await table.press('Shift+ArrowLeft');
+  await table.press('Shift+ArrowUp');
+  assert.deepEqual(await block.boundingBox(), expanded);
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.ok(await block.evaluate((el) => {
+    const frame = el.querySelector('.mermaid-viewport').getBoundingClientRect();
+    const picture = el.querySelector('pre svg').getBoundingClientRect();
+    return picture.left >= frame.left - 1 && picture.right <= frame.right + 1 &&
+      document.documentElement.scrollWidth <= innerWidth;
+  }));
+  await page.close();
+});
+
 // The fixture has the same layout coordinates at every screen size.
 async function moveTable(page, name, x, y, whileDragging) {
   const entity = page.locator(`[data-entity="${name}"]`);

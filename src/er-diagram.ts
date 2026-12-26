@@ -20,6 +20,11 @@ interface Diagram {
   direction: string;
 }
 
+export interface ERLayout {
+  reset(): void;
+  onResize?: (dragging: boolean) => void;
+}
+
 const directions: Record<string, string> = { TB: 'DOWN', BT: 'UP', LR: 'RIGHT', RL: 'LEFT' };
 
 // ELK's API waits for messages indefinitely if the worker script cannot load.
@@ -164,6 +169,7 @@ function usable(saved: SavedRoute | undefined, a: g.Rect, b: g.Rect, page: g.Rec
 // then a spot beside it. A crossing with another line is better than hiding the label.
 function positionLabels(connections: Connection[], paper: dia.Paper, boxes: dia.Element[], page: g.Rect,
   changed: Set<Connection>, fresh: Set<Connection>) {
+  const corner = page.corner();
   const occupied = boxes.map((box) => box.getBBox().inflate(4));
   const paths = connections.map(({ link, edge, scale }) => {
     const view = link.findView(paper);
@@ -220,8 +226,8 @@ function positionLabels(connections: Connection[], paper: dia.Paper, boxes: dia.
       for (const { distance, point: { x, y } } of points) {
         // Near the page edge, moving the label a few units inward can keep
         // it on its own connector instead of over a parallel line.
-        const left = Math.max(0, Math.min(page.width - w, x - w / 2 + candidate.x));
-        const top = Math.max(0, Math.min(page.height - h, y - h / 2 + candidate.y));
+        const left = Math.max(page.x, Math.min(corner.x - w, x - w / 2 + candidate.x));
+        const top = Math.max(page.y, Math.min(corner.y - h, y - h / 2 + candidate.y));
         const rect = new g.Rect(left, top, w, h);
         if (!page.containsRect(rect) || occupied.some((area) => area.intersect(rect))) continue;
         const offset = { x: left + w / 2 - x, y: top + h / 2 - y };
@@ -256,11 +262,12 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     .some((style) => !/^stroke(-width)?\s*:/.test(style)))) return;
   if (edges.some((edge) => edge.arrowTypeStart === 'md_parent' || edge.arrowTypeEnd === 'md_parent')) return;
   const boxes = nodes.map(entity);
+  const margin = 36;
   const layout = await autoLayout({
     id: 'root',
     layoutOptions: {
       'elk.algorithm': 'layered', 'elk.direction': directions[direction],
-      'elk.padding': '[top=36,left=36,bottom=36,right=36]',
+      'elk.padding': `[top=${margin},left=${margin},bottom=${margin},right=${margin}]`,
       'elk.spacing.nodeNode': '40', 'elk.layered.spacing.nodeNodeBetweenLayers': '30',
       'elk.layered.spacing.edgeNodeBetweenLayers': '28',
     },
@@ -270,20 +277,20 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     })),
   });
 
-  const width = layout.width!;
-  const height = layout.height!;
-  const page = new g.Rect(0, 0, width, height);
+  const initialPage = new g.Rect(0, 0, layout.width!, layout.height!);
   const original = new Map(layout.children!.map((node) => [node.id, node]));
   const routes = new Map(layout.edges!.map((path) => [path.id, path]));
   const graph = new dia.Graph({}, { cellNamespace: shapes });
   const paper = new dia.Paper({
     model: graph, cellViewNamespace: shapes, width: '100%', height: 'auto', async: false,
     interactive: (view) => view.model.isElement(),
-    restrictTranslate: { x: 8, y: 8, width: width - 16, height: height - 16 },
   });
-  paper.svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  paper.el.style.setProperty('--notes-er-width', `${width}px`);
-  paper.el.style.aspectRatio = `${width} / ${height}`;
+  function sizePaper({ x, y, width, height }: g.Rect) {
+    paper.svg.setAttribute('viewBox', `${x} ${y} ${width} ${height}`);
+    paper.el.style.setProperty('--notes-er-width', `${width}px`);
+    paper.el.style.aspectRatio = `${width} / ${height}`;
+  }
+  sizePaper(initialPage);
   diagram.replaceChildren(paper.el);
   diagram.dataset.notesEr = '';
   const saved = savedLayout(key);
@@ -291,13 +298,36 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     const node = original.get(String(box.id))!;
     const x = point && Number.isFinite(point.x) ? point.x : node.x!;
     const y = point && Number.isFinite(point.y) ? point.y : node.y!;
-    box.position(Math.max(8, Math.min(width - node.width! - 8, x)), Math.max(8, Math.min(height - node.height! - 8, y)));
+    box.position(x, y);
   }
   for (const box of boxes) place(box);
   graph.addCells(boxes);
   const bounds = () => new Map(boxes.map((box) => [box.id, box.getBBox()]));
   const initialBounds = bounds();
   let current = initialBounds;
+  const controls: ERLayout = { reset };
+  let page = initialPage;
+  let dragStart: g.Rect | undefined;
+  let resizing = false;
+
+  const tableBounds = () => initialPage.union(g.Rect.fromRectUnion(...current.values())!.inflate(8));
+
+  // Growing left or up changes the viewBox origin, so the other tables and
+  // their saved paths can keep their coordinates. Unused space falls away again.
+  function resize(next: g.Rect) {
+    // JointJS's fallback can put a bend outside the routing area, particularly
+    // when a table at the edge has a relationship to itself.
+    for (const { points } of connections) {
+      if (!points.every((point) => next.containsPoint(point))) {
+        next = next.union(g.Rect.fromPointUnion(...points)!.inflate(8));
+      }
+    }
+    if (next.equals(page)) return;
+    page = next;
+    sizePaper(page);
+    resizing = !!dragStart;
+    controls.onResize?.(resizing);
+  }
 
   // Retain the exact attachment points and bends for every untouched relationship and for reset.
   const connections = edges.map((edge) => {
@@ -386,7 +416,6 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
   // A table may briefly cross another relationship on the way to its destination.
   // Give it back its previous path as soon as the table has passed.
   const displaced = new Map<Connection, SavedRoute>();
-  let dragStart: g.Rect | undefined;
   function update(active?: dia.Element) {
     const before = current;
     // JointJS snaps a drag to whole units, but ELK can place a box between them.
@@ -396,6 +425,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
     if (active && current.get(active.id)!.equals(initialBounds.get(active.id)!) && !movedBoxes().length) {
       displaced.clear();
       for (const connection of connections) drawInitial(connection);
+      resize(initialPage);
       return;
     }
     const moved = active ? [active] : movedBoxes();
@@ -431,7 +461,8 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
         reserve(connection.points);
       }
     }
-    const router = detourRouter(current.values(), page);
+    const area = tableBounds();
+    const router = detourRouter(current.values(), area);
     for (const connection of changed) {
       const { link, edge, points } = connection;
       // Moving along a column (or row) should keep ELK's spacing as long as
@@ -452,6 +483,7 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
       if (!previous || (!previous.nudge && travel > 24)) fresh.add(connection);
       reserve(result);
     }
+    resize(area);
     positionLabels(connections, paper, boxes, page, changed, fresh);
   }
 
@@ -460,16 +492,22 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
   for (const box of boxes) if (saved.positions[box.id]) place(box, saved.positions[box.id]);
   current = bounds();
   if (movedBoxes().length) {
+    const area = tableBounds();
+    // A saved detour can use the same outer margin as the automatic layout.
+    const limit = area.clone().inflate(margin);
     const stored = saved.routes;
     if (stored && connections.every(({ edge }) =>
-      usable(stored[edge.id], current.get(edge.start)!, current.get(edge.end)!, page))) {
+      usable(stored[edge.id], current.get(edge.start)!, current.get(edge.end)!, limit))) {
       for (const connection of connections) restore(connection, stored[connection.edge.id]);
+      resize(area);
     } else update();
     displaced.clear();
   }
 
   function save() {
     dragStart = undefined;
+    if (resizing) controls.onResize?.(false);
+    resizing = false;
     displaced.clear();
     const moved = movedBoxes();
     try {
@@ -501,10 +539,12 @@ export async function drawER(diagram: HTMLElement, { nodes, edges, direction }: 
       save();
     });
   }
-  return () => {
+  function reset() {
     for (const box of boxes) place(box);
     current = bounds();
     for (const connection of connections) drawInitial(connection);
+    resize(initialPage);
     save();
-  };
+  }
+  return controls;
 }
